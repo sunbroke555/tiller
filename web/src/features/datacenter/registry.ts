@@ -11,6 +11,7 @@ import {
   Archive,
   Bell,
   Boxes,
+  Cable,
   Database,
   HardDrive,
   KeyRound,
@@ -40,6 +41,18 @@ export interface DatacenterSectionDef extends TabDef<DatacenterSectionProps> {
 export const datacenterSections: DatacenterSectionDef[] = [
   // Phase 2
   { id: 'storage', title: '存储配置', hint: '添加 NFS、CIFS、PBS 等存储', icon: HardDrive, order: 10, phase: 2, ready: true, component: lazy(() => import('@/features/storage-config/StorageConfigPage')) },
+  {
+    id: 'san',
+    title: 'SAN',
+    hint: '多路径、LUN 状态与共享 LVM 向导',
+    icon: Cable,
+    order: 15,
+    phase: 2,
+    ready: true,
+    // GET /cluster/san/status: Sys.Audit on / or Datastore.Allocate on /storage (pve-manager ≥ 9.2.36; the page checks the version)
+    permission: { privs: ['Sys.Audit', 'Datastore.Allocate'], any: true, path: ['/', '/storage'] },
+    component: lazy(() => import('@/features/san/SanPage')),
+  },
   {
     id: 'backup',
     title: '备份计划',

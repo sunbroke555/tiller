@@ -10,6 +10,7 @@ import {
   Activity,
   Database,
   BadgeCheck,
+  Cable,
   Download,
   FileText,
   HardDrive,
@@ -115,6 +116,15 @@ export const nodeTabs: NodeTabDef[] = [
     visible: online,
     permission: { privs: 'Sys.Audit' },
     component: lazy(() => import('@/features/node-disks/DisksTab')),
+  },
+  {
+    id: 'san',
+    title: 'SAN',
+    icon: Cable,
+    order: 95,
+    visible: online,
+    // LUNs / iSCSI / NVMe-oF need Sys.Audit on the node or Datastore.Allocate on /storage (pve-manager ≥ 9.2.36; the tab checks the version)
+    component: lazy(() => import('@/features/san/NodeSanTab')),
   },
   {
     id: 'updates',
