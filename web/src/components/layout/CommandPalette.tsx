@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/command'
 import { globalCommands, guestCommands, nodeCommands } from '@/features/command/registry'
 import type { CommandContext } from '@/features/command/types'
+import { matchesUid } from '@/features/guest-core/identity'
 import { useKeyboardBox } from '@/hooks/useVisualViewport'
 import { errorMessage } from '@/lib/errors'
 import { allowedFor, type PermissionChecker } from '@/lib/permissions'
@@ -211,7 +212,8 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
             {groups.guests.map((g) => (
               <CommandItem
                 key={g.id}
-                value={`${g.vmid} ${guestName(g)} ${g.node} ${g.type} ${parseTags(g.tags).join(' ')}`}
+                // Only the full unique ID matches (official UI), so short words do not hit random IDs.
+                value={`${g.vmid} ${guestName(g)} ${g.node} ${g.type} ${parseTags(g.tags).join(' ')}${matchesUid(g.uid, search) ? ` ${search.trim()}` : ''}`}
                 onSelect={() => go(guestPath(g))}
               >
                 <StatusDot status={g.status} pulse={false} decorative />

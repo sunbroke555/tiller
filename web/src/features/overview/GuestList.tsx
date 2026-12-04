@@ -19,6 +19,8 @@ interface GuestListProps {
   guests: GuestResource[]
   showNode: boolean
   showPool?: boolean
+  /** Optional unique ID line (guest identity, PVE 9.2.33+); hidden by default. */
+  showUid?: boolean
   sort?: GuestSort
   direction?: GuestSortDirection
   onSort?: (sort: GuestSort, direction: GuestSortDirection) => void
@@ -27,7 +29,7 @@ interface GuestListProps {
   onToggle?: (guest: GuestResource) => void
 }
 
-export function GuestList({ guests, showNode, showPool, sort, direction, onSort, selected, onToggle }: GuestListProps) {
+export function GuestList({ guests, showNode, showPool, showUid, sort, direction, onSort, selected, onToggle }: GuestListProps) {
   const heading = (field: GuestSort, label: string, right = false) => {
     if (!onSort) return <span>{label}</span>
     const active = sort === field
@@ -58,6 +60,7 @@ export function GuestList({ guests, showNode, showPool, sort, direction, onSort,
               guest={g}
               showNode={showNode}
               showPool={showPool ?? false}
+              showUid={showUid ?? false}
               selected={onToggle ? !!selected?.has(g.id) : undefined}
               onToggle={onToggle}
             />
@@ -72,6 +75,7 @@ interface GuestRowProps {
   guest: GuestResource
   showNode: boolean
   showPool: boolean
+  showUid?: boolean
   selected?: boolean | undefined
   onToggle?: ((guest: GuestResource) => void) | undefined
 }
@@ -87,6 +91,7 @@ export function sameGuestRow(a: GuestRowProps, b: GuestRowProps): boolean {
   return (
     a.showNode === b.showNode &&
     a.showPool === b.showPool &&
+    a.showUid === b.showUid &&
     a.selected === b.selected &&
     a.onToggle === b.onToggle &&
     (x === y ||
@@ -100,6 +105,7 @@ export function sameGuestRow(a: GuestRowProps, b: GuestRowProps): boolean {
         x.lock === y.lock &&
         x.tags === y.tags &&
         x.pool === y.pool &&
+        x.uid === y.uid &&
         formatPercent(x.cpu) === formatPercent(y.cpu) &&
         usageTone(x.cpu) === usageTone(y.cpu) &&
         usageTone(ratio(x.mem, x.maxmem)) === usageTone(ratio(y.mem, y.maxmem)) &&
@@ -129,7 +135,7 @@ function GuestStatus({ status }: { status: string }) {
   )
 }
 
-const GuestRow = memo(function GuestRow({ guest: g, showNode, showPool, selected, onToggle }: GuestRowProps) {
+const GuestRow = memo(function GuestRow({ guest: g, showNode, showPool, showUid, selected, onToggle }: GuestRowProps) {
   const running = g.status === 'running'
   const template = g.template === 1
   const name = guestName(g)
@@ -163,6 +169,12 @@ const GuestRow = memo(function GuestRow({ guest: g, showNode, showPool, selected
             {showNode && <span className="guest-row-node-inline"> · {g.node}</span>}
             {showPool && g.pool && ` · 池 ${g.pool}`}
           </div>
+          {showUid && (
+            <div className={cn('mt-0.5 truncate font-mono text-[11px] tabular', g.uid ? 'text-muted-foreground' : 'text-faint')} title={g.uid ? `唯一 ID ${g.uid}` : '还没有唯一 ID'}>
+              <span className="sr-only">唯一 ID </span>
+              {g.uid ?? '—'}
+            </div>
+          )}
         </div>
       </div>
       {showNode && <span className="guest-row-node truncate text-xs text-muted-foreground" title={g.node}>{g.node}</span>}

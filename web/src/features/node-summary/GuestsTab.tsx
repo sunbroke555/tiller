@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import type { NodeTabProps } from '@/features/node/types'
 import { DEFAULT_QUERY, FILTERS, applyGuestQuery, filterGuests, narrowGuests, type GuestFilter } from '@/features/overview/filter'
+import { useUidColumn } from '@/features/overview/columns'
 import { GuestList } from '@/features/overview/GuestList'
 
 /**
@@ -22,16 +23,25 @@ import { GuestList } from '@/features/overview/GuestList'
  */
 export default function GuestsTab({ node }: NodeTabProps) {
   const guests = useNodeGuests(node)
-  // The per-node index has no pool; take it from the cluster resources.
-  const { data: pools } = useClusterResources({
-    select: (all) => new Map(all.filter(isGuest).filter((g) => g.node === node && g.pool).map((g) => [g.id, g.pool!])),
+  // The per-node index has no pool or unique ID; take them from the cluster resources.
+  const { data: extra } = useClusterResources({
+    select: (all) => new Map(all.filter(isGuest).filter((g) => g.node === node && (g.pool || g.uid)).map((g) => [g.id, { pool: g.pool, uid: g.uid }])),
   })
+  const [showUid] = useUidColumn()
   const [status, setStatus] = useState<GuestFilter>('all')
   const [q, setQ] = useState('')
 
   const rows = useMemo(
-    () => (guests.data ?? []).map((g) => (pools?.has(g.id) ? { ...g, pool: pools.get(g.id) } : g)),
-    [guests.data, pools],
+    () =>
+      (guests.data ?? []).map((g) => {
+        const e = extra?.get(g.id)
+        if (!e) return g
+        const row = { ...g }
+        if (e.pool) row.pool = e.pool
+        if (e.uid) row.uid = e.uid
+        return row
+      }),
+    [guests.data, extra],
   )
   const narrowed = useMemo(() => narrowGuests(rows, { ...DEFAULT_QUERY, q }), [rows, q])
   const visible = useMemo(() => applyGuestQuery(rows, { ...DEFAULT_QUERY, status, q }), [rows, status, q])
@@ -85,7 +95,7 @@ export default function GuestsTab({ node }: NodeTabProps) {
         ) : guests.isError && !guests.data ? (
           <ErrorState compact error={guests.error} onRetry={() => void guests.refetch()} />
         ) : visible.length > 0 ? (
-          <GuestList guests={visible} showNode={false} showPool={hasPools} />
+          <GuestList guests={visible} showNode={false} showPool={hasPools} showUid={showUid} />
         ) : rows.length === 0 ? (
           <EmptyState icon={Monitor} title="这个节点上没有虚拟机或容器" />
         ) : (

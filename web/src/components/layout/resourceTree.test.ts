@@ -81,4 +81,14 @@ describe('resource tree', () => {
     localStorage.setItem('tiller:resource-tree', 'not json')
     expect(loadTreePrefs()).toEqual(DEFAULT_TREE_PREFS)
   })
+
+  it('finds a guest by its full unique ID only', () => {
+    const withUid: ClusterResource[] = [
+      { id: 'node/a', type: 'node', node: 'a', status: 'online' },
+      { id: 'qemu/100', type: 'qemu', vmid: 100, node: 'a', name: 'db', status: 'running', uid: 'k7m2q4x9b3n5p6r8t2v4' },
+      { id: 'qemu/101', type: 'qemu', vmid: 101, node: 'a', name: 'web', status: 'running' },
+    ]
+    expect(shape(buildTree(withUid, DEFAULT_TREE_PREFS, 'k7m2q4x9b3n5p6r8t2v4'))).toEqual([['a', [100], []]])
+    expect(shape(buildTree(withUid, DEFAULT_TREE_PREFS, 'k7m2'))).toEqual([])
+  })
 })
