@@ -49,7 +49,7 @@ export interface GuestQuery {
   tags: string[]
   node: string | null
   pool: string | null
-  /** Free text: name, VMID, node, tags. */
+  /** Free text: name, VMID, node, tags, or the full unique ID. */
   q: string
   sort: GuestSort
   /** Omitted in older links: usage sorts descending, other columns ascending. */
@@ -117,6 +117,7 @@ interface FilterableGuest {
   template?: number | undefined
   cpu?: number | undefined
   mem?: number | undefined
+  uid?: string | undefined
 }
 
 const STATUS_RANK: Record<string, number> = { running: 0, paused: 1, suspended: 1, prelaunch: 1, stopped: 2 }
@@ -131,7 +132,8 @@ export function narrowGuests<T extends FilterableGuest>(guests: readonly T[], q:
     if (!hasAllTags(g, q.tags)) return false
     if (text) {
       const hay = `${g.vmid} ${g.name ?? ''} ${g.node} ${g.pool ?? ''} ${splitTags(g.tags).join(' ')}`.toLowerCase()
-      if (!text.split(/\s+/).every((w) => hay.includes(w))) return false
+      // The unique ID (PVE 9.2.33+) only matches in full, so short words do not hit random IDs.
+      if (!text.split(/\s+/).every((w) => hay.includes(w) || (!!g.uid && w === g.uid))) return false
     }
     return true
   })

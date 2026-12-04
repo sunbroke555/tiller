@@ -122,3 +122,15 @@ describe('filtering', () => {
     expect(sortGuests(rows, 'status', 'desc').map((x) => x.vmid)).toEqual([100, 101, 102, 103])
   })
 })
+
+describe('unique ID search', () => {
+  const guests = [
+    { vmid: 100, name: 'web', type: 'qemu', status: 'running', node: 'pve1', uid: 'k7m2q4x9b3n5p6r8t2v4' },
+    { vmid: 101, name: 'db', type: 'qemu', status: 'running', node: 'pve1' },
+  ]
+  it('matches only the full uid', () => {
+    expect(narrowGuests(guests, { ...DEFAULT_QUERY, q: 'k7m2q4x9b3n5p6r8t2v4' }).map((g) => g.vmid)).toEqual([100])
+    expect(narrowGuests(guests, { ...DEFAULT_QUERY, q: ' K7M2Q4X9B3N5P6R8T2V4 ' }).map((g) => g.vmid)).toEqual([100])
+    expect(narrowGuests(guests, { ...DEFAULT_QUERY, q: 'k7m2' })).toEqual([])
+  })
+})

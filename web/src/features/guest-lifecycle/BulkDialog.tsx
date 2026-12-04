@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Search } from 'lucide-react'
 
-import { clusterBulkAction, nodeBulkAction } from '@/api/guest-lifecycle'
-import type { GuestResource } from '@/api/types'
+import { clusterBulkAction, nodeBulkAction, useNodeManagerVersions } from '@/api/guest-lifecycle'
+import { useClusterResources } from '@/api/queries'
+import { isNode, type GuestResource } from '@/api/types'
 import {
   FormDialog,
   FormField,
@@ -23,7 +24,7 @@ import { byVmid, guestName, statusLabel } from '@/lib/resources'
 import { cn } from '@/lib/utils'
 
 import { Notice } from './notes'
-import { BULK_LABEL, bulkCandidate, clusterBulkParams, nodeBulkParams, type BulkAction } from './params'
+import { BULK_LABEL, bulkBlockedTargets, bulkCandidate, clusterBulkParams, nodeBulkParams, type BulkAction } from './params'
 
 export interface BulkDialogProps {
   open: boolean
@@ -92,7 +93,18 @@ export function BulkDialog({ open, onOpenChange, action, guests, scope, initialS
     })
   const allShown = shown.length > 0 && shown.every((g) => selected.has(g.vmid))
 
-  const canSubmit = chosen.length > 0 && (action !== 'migrate' || !!target)
+  // pve-manager 9.2.33+ refuses a bulk migration to a node that would drop the guest identities, up front.
+  const migrating = open && action === 'migrate'
+  const { data: allNodes = [] } = useClusterResources({
+    enabled: migrating,
+    select: (all) => all.filter(isNode).map((n) => n.node).sort(),
+  })
+  const versions = useNodeManagerVersions(allNodes, migrating)
+  const bulkSources = scope.kind === 'node' ? [scope.node] : sourceNodes
+  const blocked = action === 'migrate' ? bulkBlockedTargets(allNodes, bulkSources, versions) : {}
+  const targetBlocked = !!target && !!blocked[target]
+
+  const canSubmit = chosen.length > 0 && (action !== 'migrate' || (!!target && !targetBlocked))
 
   const submit = () => {
     const form = {
@@ -135,7 +147,12 @@ export function BulkDialog({ open, onOpenChange, action, guests, scope, initialS
       {action === 'migrate' && (
         <FormRow>
           <FormField label="目标节点" name="target" required>
-            <NodeSelect value={target} onValueChange={setTarget} exclude={scope.kind === 'node' ? [scope.node] : sourceNodes.length === 1 ? sourceNodes : []} />
+            <NodeSelect
+              value={target}
+              onValueChange={setTarget}
+              exclude={scope.kind === 'node' ? [scope.node] : sourceNodes.length === 1 ? sourceNodes : []}
+              blocked={blocked}
+            />
           </FormField>
           <FormField label="并行任务数" name="max-workers">
             <NumberInput value={maxWorkers} onChange={setMaxWorkers} min={1} max={64} placeholder="1" stepper />
@@ -149,6 +166,7 @@ export function BulkDialog({ open, onOpenChange, action, guests, scope, initialS
           )}
           <SwitchField label="允许迁移本地磁盘" checked={withLocalDisks} onCheckedChange={setWithLocalDisks} />
           {runningCts && <Notice tone="warn" title="运行中的容器会以重启模式迁移（先关机，迁移后再启动）" />}
+          {targetBlocked && <Notice tone="error" title={blocked[target!]!} />}
         </div>
       )}
       {action === 'shutdown' && (

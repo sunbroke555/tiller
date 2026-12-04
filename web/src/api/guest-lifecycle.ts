@@ -1,7 +1,7 @@
 // API of the guest lifecycle area (guest-lifecycle): migrate, clone, convert
 // to template, destroy, HA, and the node / cluster bulk actions.
 
-import { useQuery, type UseQueryOptions } from '@tanstack/react-query'
+import { useQueries, useQuery, type UseQueryOptions } from '@tanstack/react-query'
 
 import { del, get, p, post, put, type Params } from './client'
 import { queryKeys } from './queries'
@@ -30,6 +30,11 @@ export interface NotAllowedNode {
   unavailable_storages?: string[]
   'unavailable-resources'?: string[]
   'blocking-ha-resources'?: { sid: string; cause: string }[]
+  /**
+   * qemu-server 9.2.21 / pve-container 6.1.25+: the node runs a pve-manager
+   * that would drop the guest identity (only for guests that have one).
+   */
+  'guest-identity-unsupported'?: { version?: string; 'required-version'?: string }
 }
 
 /**
@@ -178,6 +183,29 @@ export function useHaResource(sid: string, options?: QueryOpts<HaResource | null
     staleTime: 0,
     ...options,
   })
+}
+
+/**
+ * pve-manager version of each node (GET /nodes/{node}/version), e.g. to know
+ * which nodes keep guest identities. Missing entries: unknown (loading,
+ * offline, no permission).
+ */
+export function useNodeManagerVersions(nodes: readonly string[], enabled = true): Record<string, string> {
+  const results = useQueries({
+    queries: nodes.map((node) => ({
+      queryKey: [...queryKeys.node(node), 'version'] as const,
+      queryFn: ({ signal }: { signal: AbortSignal }) => get<{ version?: string }>(p`/nodes/${node}/version`, undefined, { signal }),
+      enabled,
+      staleTime: 10 * 60_000,
+      retry: false,
+    })),
+  })
+  const out: Record<string, string> = {}
+  results.forEach((r, i) => {
+    const v = r.data?.version
+    if (v) out[nodes[i]!] = v
+  })
+  return out
 }
 
 // --------------------------------------------------------------- commands

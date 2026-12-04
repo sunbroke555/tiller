@@ -128,11 +128,11 @@
 - **资源树 / 资源列表** · `app-shell/resource-tree` · P1
   - 用户操作：按 数据中心 → 节点 → 客户机/存储/SDN Zone/Fabric 展示，或按资源池、标签分组；状态点、模板、HA、锁、标签显示。
   - API：`GET /cluster/resources`
-  - 要点：可选 type=vm|storage|node|sdn。条目 id 形如 qemu/100、lxc/101、node/pve、storage/pve/local、pool/xx、sdn/pve/zone、network/...。字段：status、name、node、vmid、template、tags、pool、hastate、lock、cpu/maxcpu、mem/maxmem、disk/maxdisk、netin/netout、diskread/diskwrite、uptime、plugintype、content、shared、network-type。前端轮询（官方 3s），Tree 设置（按类型分组/模板分组/嵌套池/排序）本地保存。
+  - 要点：可选 type=vm|storage|node|sdn。条目 id 形如 qemu/100、lxc/101、node/pve、storage/pve/local、pool/xx、sdn/pve/zone、network/...。字段：status、name、node、vmid、template、tags、pool、hastate、lock、cpu/maxcpu、mem/maxmem、disk/maxdisk、netin/netout、diskread/diskwrite、uptime、plugintype、content、shared、network-type。前端轮询（官方 3s），Tree 设置（按类型分组/模板分组/嵌套池/排序）本地保存。PVE 9.2.33+ 客户机条目带 `uid`（客户机唯一 ID，见 4.1）；资源树搜索只按完整 uid 匹配。
 - **全局搜索 / 命令面板** · `app-shell/global-search` · P1
-  - 用户操作：Ctrl/⌘K 搜索 VMID、名称、节点、标签、池、类型，直接跳转或执行动作。
+  - 用户操作：Ctrl/⌘K 搜索 VMID、名称、节点、标签、池、类型，直接跳转或执行动作；也可输入完整的客户机唯一 ID（uid）找到客户机。
   - API：`GET /cluster/resources`
-  - 要点：纯前端过滤，与资源树共享缓存。
+  - 要点：纯前端过滤，与资源树共享缓存。uid 只匹配完整值（和官方一致），短词不会误中随机 ID。
 - **运行中任务条** · `app-shell/task-bar` · P1
   - 用户操作：底部显示当前用户/全集群运行中与最近任务，点击打开任务日志。
   - API：`GET /cluster/tasks`
@@ -207,7 +207,7 @@
   - API：`GET /cluster/options`；`PUT /cluster/options`
   - 要点：字段 description。需要 Sys.Modify。
 - **客户机列表** · `overview/guest-list` · P1
-  - 用户操作：全部 VM/CT 列表（手机主页），排序筛选（状态/节点/标签/池），批量选择后执行动作。
+  - 用户操作：全部 VM/CT 列表（手机主页），排序筛选（状态/节点/标签/池），批量选择后执行动作。筛选面板「显示 → 唯一 ID」打开可选的唯一 ID 列（默认隐藏，本机记住，概览、节点客户机页、资源池页共用）；搜索框可输入完整 uid。
   - API：`GET /cluster/resources`
 - **存储列表** · `overview/storage-list` · P1
   - 用户操作：全部节点上的存储及用量，点击进入存储浏览。
@@ -530,7 +530,7 @@
 - **数据中心批量操作** · `guest-lifecycle/dc-bulk` · P1
   - 用户操作：数据中心头部 Bulk Start / Shutdown / Suspend / Migrate：跨节点勾选客户机（按节点/类型/状态/标签/池过滤），并发数、超时、强制停止、挂起到磁盘与状态存储、迁移目标与在线/本地盘。
   - API：`GET /cluster/bulk-action`；`GET /cluster/bulk-action/guest`；`POST /cluster/bulk-action/guest/start`；`POST /cluster/bulk-action/guest/shutdown`；`POST /cluster/bulk-action/guest/suspend`；`POST /cluster/bulk-action/guest/migrate`
-  - 要点：参数 vms（数组）、max-workers、timeout、force-stop、to-disk、statestorage、target、online、with-local-disks。9.x 新接口，返回 UPID。
+  - 要点：参数 vms（数组）、max-workers、timeout、force-stop、to-disk、statestorage、target、online、with-local-disks。9.x 新接口，返回 UPID。pve-manager 9.2.33+：只要有源节点保留客户机标识，目标节点版本低于 9.2.33 就整体拒绝；Tiller 用各节点 `GET /nodes/{node}/version` 在目标选择里提前禁用这些节点并说明原因。
 
 ### 2.18 其他集群接口
 
@@ -774,7 +774,7 @@
 - **节点批量操作** · `guest-lifecycle/node-bulk` · P1
   - 用户操作：Bulk Start / Shutdown / Suspend / Migrate：勾选本节点客户机，设置并发数、超时、强制停止、目标节点、带本地盘迁移。
   - API：`POST /nodes/{node}/startall`；`POST /nodes/{node}/stopall`；`POST /nodes/{node}/suspendall`；`POST /nodes/{node}/migrateall`
-  - 要点：vms=逗号分隔 VMID；startall 参数 force（忽略 onboot）、max-workers；stopall 参数 timeout、force-stop；migrateall 参数 target、with-local-disks、max-workers。返回 UPID。
+  - 要点：vms=逗号分隔 VMID；startall 参数 force（忽略 onboot）、max-workers；stopall 参数 timeout、force-stop；migrateall 参数 target、with-local-disks、max-workers。返回 UPID。9.2.33+ 的 migrateall 拒绝低于 9.2.33 的目标节点（会丢客户机标识），目标选择里提前禁用。
 
 ### 3.13 硬件/能力查询（选择器）
 
@@ -795,7 +795,11 @@
 - **VM 状态** · `guest-summary-power/vm-status` · P1
   - 用户操作：Summary：运行状态（含 paused/suspended/prelaunch）、HA 状态、节点、CPU/内存（含 balloon、host 侧内存）、启动磁盘大小、uptime、锁、Guest Agent 是否连接、QEMU 版本/机器类型。
   - API：`GET /nodes/{node}/qemu/{vmid}/status/current`
-  - 要点：字段 status、qmpstatus、cpu、cpus、mem、maxmem、memhost、balloon、ballooninfo、maxdisk、uptime、ha、lock、agent、running-machine、running-qemu、tags、template、proxmox-support、pressure*。
+  - 要点：字段 status、qmpstatus、cpu、cpus、mem、maxmem、memhost、balloon、ballooninfo、maxdisk、uptime、ha、lock、agent、running-machine、running-qemu、tags、template、proxmox-support、pressure*；qemu-server 9.2.21+ 另有 uid。
+- **客户机标识（唯一 ID）** · `guest-summary-power/guest-identity` · P1
+  - 用户操作：概要「状态」卡片标题右侧的指纹按钮：悬停显示唯一 ID，点按打开详情（唯一 ID 可复制、在本集群注册的时间、创建时间、创建时的 QEMU 版本）。还没有 ID 时灰色显示“下次修改配置时分配”；节点低于 9.2.33 时说明要在 9.2.33+ 节点上改配置才会分配。
+  - API：`GET /nodes/{node}/{qemu|lxc}/{vmid}/status/current`；`GET /nodes/{node}/{qemu|lxc}/{vmid}/config`
+  - 要点：只读属性 `meta`=`creation-qemu=…,ctime=<秒>,rtime=<毫秒>,uid=<20 位小写 base32>`（libpve-guest-common-perl 6.0.12，`guestIdentity` 门控）。PVE 拒绝删除或修改 meta，`configUpdateParams` 永远不发送它。官方 PVE.window.GuestIdentity。
 - **VM RRD 图** · `guest-summary-power/vm-rrd` · P1
   - 用户操作：CPU、内存（含 host 内存）、网络流量、磁盘 IO、PSI 压力；时间范围与平均/最大切换。
   - API：`GET /nodes/{node}/qemu/{vmid}/rrddata`
@@ -881,7 +885,7 @@
 - **硬盘（添加/编辑）** · `qemu-config/vm-hw-disk` · P1
   - 用户操作：选择总线（IDE/SATA/SCSI/VirtIO Block）与编号、存储、大小、格式（raw/qcow2/vmdk）、缓存、Discard、IO thread、SSD 模拟、只读、备份/复制开关、异步 IO、带宽/IOPS 限制；也可直接导入镜像（import-from）。
   - API：`GET /nodes/{node}/qemu/{vmid}/config`；`PUT /nodes/{node}/qemu/{vmid}/config`；`POST /nodes/{node}/qemu/{vmid}/config`；`GET /nodes/{node}/storage`
-  - 要点：新盘写法 `scsi1=<storage>:<sizeGiB>,discard=on,iothread=1,ssd=1`（POST 异步）；导入写法 `scsi1=<storage>:0,import-from=<volid>`。编辑既有盘只改选项（PUT）。存储列表用 /nodes/{node}/storage?content=images&enabled=1。
+  - 要点：新盘写法 `scsi1=<storage>:<sizeGiB>,discard=on,iothread=1,ssd=1`（POST 异步）；导入写法 `scsi1=<storage>:0,import-from=<volid>`。编辑既有盘只改选项（PUT）。存储列表用 /nodes/{node}/storage?content=images&enabled=1。限速只写 mbps_rd/mbps_wr（及 _max）和 iops_*；`bps`/`bps_rd`/`bps_wr` 自 qemu-server 9.2.24 起废弃，Tiller 不写，已有值原样保留。
 - **导入硬盘** · `qemu-config/vm-hw-import-disk` · P1
   - 用户操作：从存储中的 import 内容（qcow2/vmdk/raw/ova 内盘）或其他 VM 的磁盘导入为新盘。
   - API：`GET /nodes/{node}/qemu/{vmid}/config`；`PUT /nodes/{node}/qemu/{vmid}/config`；`POST /nodes/{node}/qemu/{vmid}/config`；`GET /nodes/{node}/storage/{storage}/content`
@@ -943,7 +947,7 @@
   - API：`GET /nodes/{node}/qemu/{vmid}/config`；`PUT /nodes/{node}/qemu/{vmid}/config`；`POST /nodes/{node}/qemu/{vmid}/config`
   - 要点：keyboard。
 - **未使用磁盘** · `qemu-config/vm-hw-unused` · P1
-  - 用户操作：unusedN 列表：重新挂载（选总线）或删除。
+  - 用户操作：unusedN 列表：重新挂载（选总线，按钮文字“挂载”）或删除。
   - API：`GET /nodes/{node}/qemu/{vmid}/config`；`PUT /nodes/{node}/qemu/{vmid}/config`；`POST /nodes/{node}/qemu/{vmid}/config`
   - 要点：挂载 = PUT scsiX=<volid 原值>；删除 = PUT delete=unusedN。
 - **Cloud-Init 配置** · `qemu-config/vm-cloudinit` · P1
@@ -953,7 +957,7 @@
 - **VM 选项** · `qemu-config/vm-options` · P1
   - 用户操作：名称、开机自启、启动/关机顺序与延时、OS 类型、启动顺序（拖拽排序）、平板指针、热插拔、ACPI、KVM 硬件虚拟化、启动时冻结 CPU、RTC 本地时间、RTC 起始日期、SMBIOS type1、QEMU Guest Agent（启用、fs-freeze、fstrim、类型）、保护、SPICE 增强、VM 状态存储、hookscript。
   - API：`GET /nodes/{node}/qemu/{vmid}/config`；`PUT /nodes/{node}/qemu/{vmid}/config`；`POST /nodes/{node}/qemu/{vmid}/config`
-  - 要点：name、onboot、startup=`order=1,up=30,down=60`、ostype（l26/win11/…）、boot=`order=scsi0;ide2;net0`、tablet、hotplug=`disk,network,usb,memory,cpu`（0 关闭）、acpi、kvm、freeze、localtime、startdate、smbios1（uuid、manufacturer…，值需 base64 时加 base64=1）、agent=`enabled=1,freeze-fs-on-backup=1,fstrim_cloned_disks=1,type=virtio`、protection、spice_enhancements=`foldersharing=1,videostreaming=all`、vmstatestorage、hookscript=`local:snippets/x.pl`（仅 root）。
+  - 要点：name、onboot、startup=`order=1,up=30,down=60`、ostype（l26/win11/…）、boot=`order=scsi0;ide2;net0`、tablet、hotplug=`disk,network,usb,memory,cpu`（0 关闭）、acpi、kvm、freeze、localtime、startdate、smbios1（uuid、manufacturer…，值需 base64 时加 base64=1）、agent=`enabled=1,freeze-fs=1,fstrim_cloned_disks=1,sync-time-on-resume=1,type=virtio`（sync-time-on-resume：qemu-server 9.2.19+，`agentSyncTime`；默认关，关闭时不写）、protection、spice_enhancements=`foldersharing=1,videostreaming=all`、vmstatestorage、hookscript=`local:snippets/x.pl`（仅 root）。看门狗 watchdog 官方 UI 与 Tiller 都不编辑（仅 CLI）；qemu-server 9.2.16 删除了 ib700 型号。
 - **QEMU Monitor** · `qemu-config/vm-monitor` · P1
   - 用户操作：交互输入 HMP 命令（info status、info block…）查看输出（仅 root 有完整权限）。
   - API：`POST /nodes/{node}/qemu/{vmid}/monitor`
@@ -964,7 +968,7 @@
 - **VM 快照** · `guest-snapshots-backup/vm-snapshots` · P1
   - 用户操作：快照树（含 NOW）：创建（名称、描述、包含内存 vmstate）、回滚（可选回滚后启动）、编辑描述、删除（可强制）。
   - API：`GET /nodes/{node}/qemu/{vmid}/snapshot`；`POST /nodes/{node}/qemu/{vmid}/snapshot`；`GET /nodes/{node}/qemu/{vmid}/snapshot/{snapname}`；`GET /nodes/{node}/qemu/{vmid}/snapshot/{snapname}/config`；`PUT /nodes/{node}/qemu/{vmid}/snapshot/{snapname}/config`；`POST /nodes/{node}/qemu/{vmid}/snapshot/{snapname}/rollback`；`DELETE /nodes/{node}/qemu/{vmid}/snapshot/{snapname}`；`GET /nodes/{node}/qemu/{vmid}/feature`
-  - 要点：列表项 name、parent、snaptime、description、vmstate、running；name=current 表示当前状态。能否快照先查 GET /feature?feature=snapshot（存储不支持时禁用按钮）。创建/回滚/删除返回 UPID。rollback 参数 start=1。
+  - 要点：列表项 name、parent、snaptime、description、vmstate、running；name=current 表示当前状态。能否快照先查 GET /feature?feature=snapshot（存储不支持时禁用按钮）。创建/回滚/删除返回 UPID。rollback 参数 start=1；回滚到含内存的快照时，「高级选项 → 同步时钟」可发 sync-time-on-resume=1/0 覆盖 Guest Agent 设置（qemu-server 9.2.19+，`agentSyncTime`）。
 - **VM Backup 页** · `guest-snapshots-backup/vm-backup-tab` · P1
   - 用户操作：选择存储，列出该 VM 的全部备份（时间、大小、加密、校验、备注、保护），立即备份、恢复、删除、显示配置、编辑备注、切换保护、文件级恢复（PBS）。
   - API：`GET /nodes/{node}/storage`；`GET /nodes/{node}/storage/{storage}/content`；`GET /nodes/{node}/vzdump/extractconfig`；`PUT /nodes/{node}/storage/{storage}/content/{volume}`；`DELETE /nodes/{node}/storage/{storage}/content/{volume}`
@@ -976,7 +980,7 @@
 - **从备份恢复 VM** · `guest-snapshots-backup/vm-restore` · P1
   - 用户操作：覆盖当前 VM 或恢复为新 VMID：选目标存储、限速、唯一化（新 MAC 等）、恢复后启动、实时恢复（PBS）、覆盖名称/内存/CPU、加入 HA。
   - API：`POST /nodes/{node}/qemu`；`GET /nodes/{node}/vzdump/extractconfig`；`GET /cluster/nextid`
-  - 要点：POST /nodes/{node}/qemu：vmid、archive=<volid>、storage、force=1（覆盖已有 VM）、unique、bwlimit、start、live-restore=1（与 start 互斥地自动启动）、name/memory/cores/sockets 覆盖、pool、ha-managed=1。返回 UPID（qmrestore）。
+  - 要点：POST /nodes/{node}/qemu：vmid、archive=<volid>、storage、force=1（覆盖已有 VM）、unique、bwlimit、start、live-restore=1（与 start 互斥地自动启动）、name/memory/cores/sockets 覆盖、pool、ha-managed=1。返回 UPID（qmrestore）。9.2.33+ 覆盖恢复：备份的 uid（extractconfig 里 `meta: …uid=…`）与现有客户机的 uid（status/current）不同时，PVE 只认 allow-identity-mismatch=1（force 不够）；Tiller 像官方一样比较两者，不同就显示提示和“允许恢复其他客户机的备份”勾选项，未勾选不能提交；读不到时（且节点支持）只显示勾选项。存储内容页的恢复只能恢复为新 VMID，不涉及。
 
 ### 4.5 Replication
 
@@ -1004,7 +1008,7 @@
 - **迁移 VM** · `guest-lifecycle/vm-migrate` · P1
   - 用户操作：选目标节点、在线/离线、目标存储（本地盘）、带 conntrack 状态；显示前置检查（本地磁盘、本地资源、映射资源、HA 阻塞/依赖资源、不允许的节点）。
   - API：`GET /nodes/{node}/qemu/{vmid}/migrate`；`POST /nodes/{node}/qemu/{vmid}/migrate`；`GET /nodes/{node}/capabilities/qemu/migration`
-  - 要点：GET /migrate?target= 返回 running、allowed_nodes、not_allowed_nodes{node:{unavailable-resources, blocking-ha-resources}}、local_disks、local_resources、mapped-resource-info、dependent-ha-resources、has-dbus-vmstate。POST 参数 target、online、with-local-disks、targetstorage（可 `src:dst` 映射）、force（本地资源）、with-conntrack-state、bwlimit。HA VM 迁移会变成 HA 请求。跨集群 remote_migrate 官方 UI 未提供（仅 CLI）。
+  - 要点：GET /migrate?target= 返回 running、allowed_nodes、not_allowed_nodes{node:{unavailable_storages, unavailable-resources, blocking-ha-resources, guest-identity-unsupported{version, required-version}}}、local_disks、local_resources、mapped-resource-info、dependent-ha-resources、has-dbus-vmstate。每次换目标都重新检查；目标选择里不允许的节点禁用并写明原因（缺存储只对停止的 VM 计入）。guest-identity-unsupported：目标 pve-manager 低于 9.2.33，会丢客户机标识（只对已有标识的客户机）。POST 参数 target、online、with-local-disks、targetstorage（可 `src:dst` 映射）、force（本地资源）、with-conntrack-state、bwlimit、skip-config-check=1（qemu-server 9.2.19+，`qemuMigrateConfigCheck`：「高级选项 → 配置检查」默认勾选，取消才发送）。HA VM 迁移会变成 HA 请求。跨集群 remote_migrate 官方 UI 未提供（仅 CLI）。
 - **克隆 VM** · `guest-lifecycle/vm-clone` · P1
   - 用户操作：目标节点、新 VMID、名称、资源池、模式（链接克隆/完整克隆，模板才可链接）、目标存储与格式、从快照克隆。
   - API：`POST /nodes/{node}/qemu/{vmid}/clone`；`GET /nodes/{node}/qemu/{vmid}/feature`；`GET /nodes/{node}/qemu/{vmid}/snapshot`；`GET /cluster/nextid`
@@ -1059,7 +1063,7 @@
 - **CT 状态** · `guest-summary-power/ct-status` · P1
   - 用户操作：Summary：状态、HA、CPU、内存、交换、根盘用量（CT 可直接读到实际用量）、uptime、锁、非特权标记。
   - API：`GET /nodes/{node}/lxc/{vmid}/status/current`
-  - 要点：字段 status、cpu、cpus、mem、maxmem、swap、maxswap、disk、maxdisk、netin、netout、uptime、ha、lock、tags、template、pressure*。
+  - 要点：字段 status、cpu、cpus、mem、maxmem、swap、maxswap、disk、maxdisk、netin、netout、uptime、ha、lock、tags、template、pressure*；pve-container 6.1.25+ 另有 uid（客户机标识见 4.1）。cpus 自 6.1.21 起总是数字，旧版只设 cpulimit 时是字符串（如 "1.5"），两种都要解析。
 - **CT RRD 图** · `guest-summary-power/ct-rrd` · P1
   - 用户操作：CPU、内存、网络、磁盘 IO、PSI 压力。
   - API：`GET /nodes/{node}/lxc/{vmid}/rrddata`
@@ -1117,11 +1121,11 @@
 - **CT 网络** · `lxc-config/ct-network` · P1
   - 用户操作：网卡列表：名称（eth0）、MAC、网桥、VLAN、IPv4/IPv6（静态/DHCP/SLAAC）与网关、防火墙、断开链路、限速、MTU、Trunks、host-managed；运行中显示实际 IP。
   - API：`GET /nodes/{node}/lxc/{vmid}/config`；`PUT /nodes/{node}/lxc/{vmid}/config`；`GET /nodes/{node}/lxc/{vmid}/interfaces`；`GET /nodes/{node}/network`
-  - 要点：net0=`name=eth0,bridge=vmbr0,hwaddr=BC:24:11:..,ip=dhcp,ip6=auto,tag=10,firewall=1,gw=…`。热插可直接生效。
+  - 要点：net0=`name=eth0,bridge=vmbr0,hwaddr=BC:24:11:..,ip=dhcp,ip6=auto,tag=10,firewall=1,gw=…`。热插可直接生效。没有 hwaddr 的网卡（手改配置、旧备份）照常列出，MAC 显示“未设置（启动时生成）”；pve-container 6.1.28+ 启动时生成并写回配置。
 - **CT DNS** · `lxc-config/ct-dns` · P1
   - 用户操作：DNS 域、DNS 服务器（空=用主机设置），容器内 hostname。
   - API：`GET /nodes/{node}/lxc/{vmid}/config`；`PUT /nodes/{node}/lxc/{vmid}/config`
-  - 要点：hostname、searchdomain、nameserver（空格分隔）。
+  - 要点：hostname、searchdomain、nameserver（schema 说明为逗号分隔列表；Tiller 和官方 UI 一样接受逗号/空格/分号，保存为空格分隔）。
 - **CT 选项** · `lxc-config/ct-options` · P1
   - 用户操作：开机自启、启动/关机顺序、OS 类型、架构、控制台开关、TTY 数、控制台模式、保护、非特权（只读展示）、特性（nesting、keyctl、fuse、mknod、mount 类型、force_rw_sys）、hookscript、Entrypoint、环境变量（OCI 容器）。
   - API：`GET /nodes/{node}/lxc/{vmid}/config`；`PUT /nodes/{node}/lxc/{vmid}/config`
@@ -1140,7 +1144,7 @@
 - **从备份恢复 CT** · `guest-snapshots-backup/ct-restore` · P1
   - 用户操作：覆盖或新建：目标存储、限速、唯一化、特权/非特权、恢复后启动、覆盖主机名/内存/核心、加入 HA。
   - API：`POST /nodes/{node}/lxc`；`GET /nodes/{node}/vzdump/extractconfig`
-  - 要点：POST /nodes/{node}/lxc：vmid、ostemplate=<备份 volid>、restore=1、force=1、storage、unique、unprivileged、bwlimit、start、hostname、memory、cores、pool、ha-managed、ignore-unpack-errors。
+  - 要点：POST /nodes/{node}/lxc：vmid、ostemplate=<备份 volid>、restore=1、force=1、storage、unique、unprivileged、bwlimit、start、hostname、memory、cores、pool、ha-managed、ignore-unpack-errors。覆盖时的 allow-identity-mismatch 同 VM（pve-container 6.1.25+）。
 
 ### 5.5 Replication
 
@@ -1165,7 +1169,7 @@
 - **迁移 CT** · `guest-lifecycle/ct-migrate` · P1
   - 用户操作：目标节点、重启模式迁移（运行中 CT 先关机再迁移再启动，超时）、目标存储；前置检查。
   - API：`GET /nodes/{node}/lxc/{vmid}/migrate`；`POST /nodes/{node}/lxc/{vmid}/migrate`
-  - 要点：POST 参数 target、restart=1、timeout、target-storage、bwlimit、online（CT 不支持真正在线迁移）。
+  - 要点：POST 参数 target、restart=1、timeout、target-storage、bwlimit、online（CT 不支持真正在线迁移）、skip-config-check=1（pve-container 6.1.24+，`lxcMigrateConfigCheck`，同 VM 的「配置检查」）。GET /migrate 用 allowed-nodes / not-allowed-nodes{node:{blocking-ha-resources, guest-identity-unsupported}}，不允许的目标同 VM 一样禁用并写明原因。
 - **克隆 CT** · `guest-lifecycle/ct-clone` · P1
   - 用户操作：目标节点、新 ID、主机名、资源池、链接/完整、目标存储、从快照。
   - API：`POST /nodes/{node}/lxc/{vmid}/clone`；`GET /nodes/{node}/lxc/{vmid}/feature`；`GET /nodes/{node}/lxc/{vmid}/snapshot`

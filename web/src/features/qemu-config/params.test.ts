@@ -145,6 +145,21 @@ describe('disks', () => {
     expect(editDiskValue(value, 'scsi', o)).toBe(value)
   })
 
+  it('writes only the mbps limits and converts deprecated bps ones', () => {
+    // bps_rd 100 MiB/s, bps 50 MiB/s (qemu-server 9.2.24 deprecates bps*).
+    const value = 'local-lvm:vm-100-disk-0,size=32G,bps_rd=104857600,bps=52428800'
+    const o = diskOptionsFrom(value)
+    expect(o.mbps_rd).toBe(100)
+    expect(o.mbps_wr).toBeUndefined()
+    const next = editDiskValue(value, 'scsi', { ...o, mbps_wr: 20 })
+    expect(next).not.toMatch(/(^|,)bps/)
+    expect(next).toContain('mbps_rd=100')
+    expect(next).toContain('mbps_wr=20')
+    expect(next).toContain('mbps=50')
+    // New disks never get bps keys either.
+    expect(newDiskValue('local-lvm', 8, undefined, 'scsi', { ...o, mbps_rd: 5 })).not.toMatch(/(^|,)bps/)
+  })
+
   it('builds CD-ROM drives', () => {
     expect(cdromValue(undefined, 'iso', 'local:iso/a.iso')).toBe('local:iso/a.iso,media=cdrom')
     expect(cdromValue('local:iso/a.iso,media=cdrom', 'none', undefined)).toBe('none,media=cdrom')
@@ -213,10 +228,20 @@ describe('options', () => {
   })
 
   it('agent', () => {
-    expect(agentFormFrom(undefined)).toEqual({ enabled: false, fstrim: false, freezeFs: true, type: undefined })
+    expect(agentFormFrom(undefined)).toEqual({ enabled: false, fstrim: false, freezeFs: true, syncTime: false, type: undefined })
     expect(agentFormFrom('1,freeze-fs-on-backup=0').freezeFs).toBe(false)
-    expect(agentValue(undefined, { enabled: true, fstrim: true, freezeFs: true, type: undefined })).toBe('1,fstrim_cloned_disks=1')
-    expect(agentValue('1,freeze-fs-on-backup=0', { enabled: true, fstrim: false, freezeFs: false, type: 'isa' })).toBe('1,freeze-fs=0,type=isa')
+    expect(agentValue(undefined, { enabled: true, fstrim: true, freezeFs: true, syncTime: false, type: undefined })).toBe('1,fstrim_cloned_disks=1')
+    expect(agentValue('1,freeze-fs-on-backup=0', { enabled: true, fstrim: false, freezeFs: false, syncTime: false, type: 'isa' })).toBe('1,freeze-fs=0,type=isa')
+  })
+
+  it('agent sync-time-on-resume (qemu-server 9.2.19+)', () => {
+    expect(agentFormFrom('1,sync-time-on-resume=1').syncTime).toBe(true)
+    expect(agentFormFrom('enabled=1,sync-time-on-resume=0').syncTime).toBe(false)
+    expect(agentValue('1', { enabled: true, fstrim: false, freezeFs: true, syncTime: true, type: undefined })).toBe('1,sync-time-on-resume=1')
+    // Turning it off drops the key (off is the default), keeps unrelated keys.
+    expect(agentValue('1,sync-time-on-resume=1,fstrim_cloned_disks=1', { enabled: true, fstrim: true, freezeFs: true, syncTime: false, type: undefined })).toBe(
+      '1,fstrim_cloned_disks=1',
+    )
   })
 
   it('smbios base64 round trip', () => {

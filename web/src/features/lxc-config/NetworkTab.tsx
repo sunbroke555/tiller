@@ -182,7 +182,7 @@ function NicCard({
           {describeIp(net.ip6, true)}
           {net.gw6 && <span className="text-muted-foreground"> · 网关 {net.gw6}</span>}
         </Field>
-        <Field label="MAC">{net.hwaddr || <span className="text-muted-foreground">保存后生成</span>}</Field>
+        <Field label="MAC">{net.hwaddr || <span className="text-muted-foreground">未设置（启动时生成）</span>}</Field>
         {(net.mtu || net.rate || net.trunks.length > 0 || net.hostManaged) && (
           <Field label="其他">
             {[

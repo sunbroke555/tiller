@@ -18,9 +18,10 @@ import {
   useSnapshots,
   type Snapshot,
 } from '@/api/guest-backup'
+import { usePveFeature } from '@/api/pve-features'
 import type { GuestType } from '@/api/types'
 import { ResponsiveDialog } from '@/components/ResponsiveDialog'
-import { CheckboxField, FieldInput, FieldTextarea, FormDialog, FormField, FormSection, SwitchField } from '@/components/form'
+import { CheckboxField, FieldInput, FieldTextarea, FormDialog, FormField, FormSection, SelectField, SwitchField } from '@/components/form'
 import { runTask } from '@/components/tasks/tracker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -137,10 +138,17 @@ export function RollbackSnapshotDialog({
   onOpenChange: (open: boolean) => void
 }) {
   const [start, setStart] = useState(false)
+  const [syncTime, setSyncTime] = useState<string | undefined>()
   useEffect(() => {
-    if (open) setStart(guest.running)
+    if (open) {
+      setStart(guest.running)
+      setSyncTime(undefined)
+    }
   }, [open])
   const withRam = snapshot?.vmstate === 1
+  // Per-rollback override of the agent's sync-time-on-resume (qemu-server 9.2.19+).
+  const syncTimeSupport = usePveFeature('agentSyncTime', guest.node)
+  const offerSyncTime = guest.type === 'qemu' && withRam && syncTimeSupport === 'supported'
   return (
     <FormDialog
       open={open}
@@ -153,7 +161,8 @@ export function RollbackSnapshotDialog({
       submitDisabled={!snapshot || !!guest.lock}
       onSubmit={async () => {
         if (!snapshot) return
-        await runTask(rollbackSnapshot(guest.node, guest.type, guest.vmid, snapshot.name, { start: !withRam && start }), {
+        const sync = offerSyncTime && syncTime !== undefined ? syncTime === '1' : undefined
+        await runTask(rollbackSnapshot(guest.node, guest.type, guest.vmid, snapshot.name, { start: !withRam && start, syncTime: sync }), {
           title: `回滚 ${guest.name} 到 ${snapshot.name}`,
         })
       }}
@@ -164,6 +173,21 @@ export function RollbackSnapshotDialog({
         <Notice>这个快照包含内存，回滚后会自动恢复到当时的运行状态。</Notice>
       ) : (
         <SwitchField label="回滚后启动" description={`回滚完成后自动启动${kind(guest.type)}`} checked={start} onCheckedChange={setStart} />
+      )}
+      {offerSyncTime && (
+        <FormSection collapsible title="高级选项">
+          <FormField label="同步时钟" name="sync-time-on-resume" hint="恢复内存后用 Guest Agent 把客户机时间设为主机时间，只对这次回滚生效。">
+            <SelectField
+              value={syncTime}
+              onValueChange={setSyncTime}
+              emptyOption="按 Guest Agent 设置"
+              options={[
+                { value: '1', label: '同步' },
+                { value: '0', label: '不同步' },
+              ]}
+            />
+          </FormField>
+        </FormSection>
       )}
     </FormDialog>
   )

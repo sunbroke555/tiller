@@ -159,6 +159,8 @@ export interface NodeSelectProps extends CommonProps {
    * create wizards. Without it only a single node is preselected.
    */
   preferLocal?: boolean
+  /** Nodes shown disabled, with the reason in place of the load (e.g. migration targets PVE refuses). */
+  blocked?: Readonly<Record<string, string>>
 }
 
 /** Cluster nodes with status and load. */
@@ -170,6 +172,7 @@ export function NodeSelect({
   onlineOnly = true,
   exclude,
   preferLocal = false,
+  blocked,
   placeholder = '选择节点',
   disabled,
   className,
@@ -184,14 +187,16 @@ export function NodeSelect({
     value: n.node,
     label: n.node,
     icon: <StatusDot status={n.status} pulse={false} decorative />,
-    description:
+    description: blocked?.[n.node] ? (
+      <span className="text-destructive">{blocked[n.node]}</span>
+    ) :
       n.status === 'online'
         ? <><span className={METRIC_TEXT[usageTone(n.cpu)]}>CPU {formatPercent(n.cpu)}</span> · <span className={METRIC_TEXT[usageTone(ratio(n.mem, n.maxmem))]}>内存 {formatPercent(ratio(n.mem, n.maxmem))}</span></>
         : '离线',
-    disabled: n.status !== 'online',
+    disabled: n.status !== 'online' || !!blocked?.[n.node],
   }))
-  const online = nodes.filter((n) => n.status === 'online').map((n) => n.node)
-  const single = nodes.length === 1 ? nodes[0]?.node : undefined
+  const online = nodes.filter((n) => n.status === 'online' && !blocked?.[n.node]).map((n) => n.node)
+  const single = nodes.length === 1 && !blocked?.[nodes[0]!.node] ? nodes[0]?.node : undefined
   // Wait for /cluster/status (or its failure) so the local node wins over the first one.
   const preferred = preferLocal && !status.isPending ? (online.find((n) => n === localNode) ?? online[0]) : undefined
   useAutoSelect(autoSelect && !emptyOption, value, single ?? preferred, onValueChange)

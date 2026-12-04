@@ -80,7 +80,8 @@ export interface TreeGroup {
 function guestMatches(g: GuestResource, words: string[]): boolean {
   if (words.length === 0) return true
   const hay = `${g.vmid} ${g.name ?? ''} ${g.node} ${g.pool ?? ''} ${splitTags(g.tags).join(' ')}`.toLowerCase()
-  return words.every((w) => hay.includes(w))
+  // The unique ID (PVE 9.2.33+) only matches in full, so short words do not hit random IDs.
+  return words.every((w) => hay.includes(w) || (!!g.uid && w === g.uid))
 }
 
 function storageMatches(s: StorageResource, words: string[]): boolean {

@@ -62,4 +62,20 @@ describe('guest rows on a resource poll', () => {
     expect(screen.getByLabelText('CPU 使用率')).toHaveTextContent('50%')
     vi.unstubAllGlobals()
   })
+
+  it('shows the unique ID only when asked', () => {
+    const uid = 'k7m2q4x9b3n5p6r8t2v4'
+    expect(sameGuestRow(row({ ...web, uid }), row(web))).toBe(false)
+    expect(sameGuestRow({ ...row(web), showUid: true }, row(web))).toBe(false)
+    const client = new QueryClient()
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>{children}</MemoryRouter>
+      </QueryClientProvider>
+    )
+    const { rerender } = render(<GuestList guests={[{ ...web, uid }]} showNode={false} />, { wrapper })
+    expect(screen.queryByText(uid)).toBeNull()
+    rerender(<GuestList guests={[{ ...web, uid }]} showNode={false} showUid />)
+    expect(screen.getByText(uid)).toBeInTheDocument()
+  })
 })

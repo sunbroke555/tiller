@@ -34,6 +34,7 @@ import {
   type GuestFilter,
   type GuestQuery,
 } from './filter'
+import { useUidColumn } from './columns'
 import { GuestFilterBar } from './GuestFilterBar'
 import { GuestList } from './GuestList'
 import { NodeCard } from './NodeCard'
@@ -69,6 +70,7 @@ export function OverviewPage() {
   const perms = usePermissions()
   const [params, setParams] = useSearchParams()
   const query = useMemo(() => readGuestQuery(params), [params])
+  const [showUid, setShowUid] = useUidColumn()
 
   const { nodes, guests, storages, pools, tags, stats } = useOverviewData(resources.data)
   const narrowed = useMemo(() => narrowGuests(guests, query), [guests, query])
@@ -211,6 +213,8 @@ export function OverviewPage() {
                 tags={tags}
                 nodes={nodes.map((n) => n.node)}
                 pools={pools}
+                showUid={showUid}
+                onShowUidChange={setShowUid}
               />
             )}
             <GlassCard flush className="overflow-hidden">
@@ -221,6 +225,7 @@ export function OverviewPage() {
                   guests={visible}
                   showNode={nodes.length > 1}
                   showPool={!query.pool && pools.length > 0}
+                  showUid={showUid}
                   sort={query.sort}
                   direction={guestSortDirection(query)}
                   onSort={(sort, direction) => setQuery({ ...query, sort, direction })}

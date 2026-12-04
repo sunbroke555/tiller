@@ -198,6 +198,14 @@ describe('config updates', () => {
       skiplock: 1,
     })
   })
+
+  it('never sends the read-only meta property (guest identity)', () => {
+    const cfg = { digest: 'd', name: 'web', meta: 'creation-qemu=10.1.2,ctime=1763000000,rtime=1763000000123,uid=abcdefghijklmnopqrst' }
+    // A form that hands over the whole config (or clears meta) must not touch it.
+    expect(configUpdateParams(cfg, { ...cfg, meta: 'uid=other', name: 'db' })).toEqual({ name: 'db', digest: 'd' })
+    expect(configUpdateParams(cfg, { meta: null })).toBeNull()
+    expect(configUpdateParams(cfg, { name: 'web' }, { keys: ['meta'] })).toBeNull()
+  })
 })
 
 describe('sizes', () => {

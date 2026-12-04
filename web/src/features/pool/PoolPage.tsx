@@ -13,6 +13,7 @@ import { StatusDot } from '@/components/StatusDot'
 import { Skeleton } from '@/components/ui/skeleton'
 import { UsageBar } from '@/components/UsageBar'
 import { PoolManageActions, PoolPermissions } from '@/features/access-control/PoolManage'
+import { useUidColumn } from '@/features/overview/columns'
 import { GuestList } from '@/features/overview/GuestList'
 import { formatUsage, ratio } from '@/lib/format'
 import { byVmid, statusLabel, storagePath } from '@/lib/resources'
@@ -24,6 +25,7 @@ export default function PoolPage() {
   const params = useParams()
   const poolid = poolIdFromSplat(params['*'])
   const pool = usePool(poolid)
+  const [showUid] = useUidColumn()
 
   const { guests, storages, stats } = useMemo(() => {
     const members: PoolMember[] = pool.data?.members ?? []
@@ -104,7 +106,7 @@ export default function PoolPage() {
             {pool.isPending ? (
               <LoadingRows rows={3} />
             ) : guests.length ? (
-              <GuestList guests={guests} showNode={new Set(guests.map((g) => g.node)).size > 1} />
+              <GuestList guests={guests} showNode={new Set(guests.map((g) => g.node)).size > 1} showUid={showUid} />
             ) : (
               <EmptyState icon={Box} title="这个资源池里没有客户机" />
             )}

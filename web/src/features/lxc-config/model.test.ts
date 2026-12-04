@@ -390,4 +390,19 @@ describe('options', () => {
     expect(tabOfKey('features')).toBe('options')
     expect(tabOfKey('description')).toBeNull()
   })
+
+  it('lists network devices without a MAC address (manual edit, old backup)', () => {
+    const net = parseLxcNet('name=eth0,bridge=vmbr0,ip=dhcp,type=veth')
+    expect(net).toMatchObject({ name: 'eth0', hwaddr: '', bridge: 'vmbr0', ip: 'dhcp' })
+    expect(netToForm('name=eth0,bridge=vmbr0,ip=dhcp').hwaddr).toBe('')
+    expect(liveAddresses(net, [{ name: 'eth0', 'ip-addresses': [] }])).toBeNull()
+    expect(netNames({ net0: 'name=eth0,bridge=vmbr0', net1: 'name=eth1,hwaddr=BC:24:11:00:00:01,bridge=vmbr1' })).toEqual(['eth0', 'eth1'])
+    // Saving keeps it without a MAC (PVE generates and persists one on start).
+    expect(formToNet(netToForm('name=eth0,bridge=vmbr0,ip=dhcp'), 'name=eth0,bridge=vmbr0,ip=dhcp')).not.toContain('hwaddr')
+  })
+
+  it('accepts comma separated nameservers', () => {
+    expect(normalizeNameservers('1.1.1.1,8.8.8.8, 2606:4700::1111')).toBe('1.1.1.1 8.8.8.8 2606:4700::1111')
+    expect(validateNameservers('1.1.1.1,8.8.8.8')).toBeNull()
+  })
 })

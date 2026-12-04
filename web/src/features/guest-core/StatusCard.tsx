@@ -11,6 +11,8 @@ import { DASH, formatBytes, formatUptime, formatUsage } from '@/lib/format'
 import { nodePath } from '@/lib/resources'
 import { cn } from '@/lib/utils'
 
+import { GuestIdentityButton } from './GuestIdentityButton'
+import { parseCpus } from './identity'
 import { CardTitle } from './parts'
 import { powerState } from './power'
 import { haStateLabel, osTypeLabel, qmpStatusLabel } from './labels'
@@ -32,10 +34,15 @@ export function StatusCard({ guest, status, config, agentResponds }: StatusCardP
     : qemuStateText(status, guest.status)
   const ha = status?.ha
   const lock = status?.lock ?? guest.lock
+  const cpus = parseCpus(status?.cpus) ?? guest.maxcpu
 
   return (
     <GlassCard>
-      <CardTitle title="状态" icon={Activity} />
+      <CardTitle
+        title="状态"
+        icon={Activity}
+        action={<GuestIdentityButton node={guest.node} type={guest.type} uid={status?.uid ?? guest.uid} config={config} />}
+      />
       {!status && !config ? (
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
           {Array.from({ length: 5 }, (_, i) => (
@@ -58,7 +65,7 @@ export function StatusCard({ guest, status, config, agentResponds }: StatusCardP
           </InfoRow>
           <InfoRow label="高可用">{ha?.managed ? haStateLabel(ha.state) : guest.hastate ? haStateLabel(guest.hastate) : '未加入'}</InfoRow>
           {lock && <InfoRow label="锁">{lock === 'suspended' ? '休眠（suspended）' : lock}</InfoRow>}
-          <InfoRow label="处理器">{status?.cpus ?? guest.maxcpu ? `${status?.cpus ?? guest.maxcpu} 核` : DASH}</InfoRow>
+          <InfoRow label="处理器">{cpus ? `${cpus} 核` : DASH}</InfoRow>
           <InfoRow label="内存">
             {formatBytes(status?.maxmem ?? guest.maxmem)}
             {qemu && status?.memhost !== undefined && status.status === 'running' && (

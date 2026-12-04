@@ -513,7 +513,7 @@ export function LxcDnsStep({ form, set }: LxcStepProps) {
       <FormField label="DNS 域" name="searchdomain">
         <FieldInput value={form.searchdomain} onChange={(e) => set({ searchdomain: e.target.value })} placeholder="使用主机设置" autoCapitalize="none" spellCheck={false} />
       </FormField>
-      <FormField label="DNS 服务器" name="nameserver" hint="多个地址用空格分隔，支持 IPv4 和 IPv6">
+      <FormField label="DNS 服务器" name="nameserver" hint="多个地址用逗号分隔（也可用空格），支持 IPv4 和 IPv6">
         <FieldInput value={form.nameserver} onChange={(e) => set({ nameserver: e.target.value })} placeholder="使用主机设置" className="font-mono" autoCapitalize="none" spellCheck={false} />
       </FormField>
     </div>

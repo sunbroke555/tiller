@@ -3,6 +3,7 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { ArrowDown, ArrowUp, Cloud, Disc3, GripVertical, HardDrive, Microchip, Network, Usb, Wand2 } from 'lucide-react'
 
+import { usePveFeature } from '@/api/pve-features'
 import {
   CheckboxField,
   FieldInput,
@@ -378,8 +379,9 @@ export function SmbiosDialog(props: DialogRenderProps) {
 }
 
 export function AgentDialog(props: DialogRenderProps) {
-  const { cfg, digest } = useQemuConfig()
+  const { cfg, digest, node } = useQemuConfig()
   const save = useSaveConfig()
+  const syncTimeSupport = usePveFeature('agentSyncTime', node)
   const [f, setF] = useState<AgentForm>(() => agentFormFrom(cfg.agent))
   const set = (patch: Partial<AgentForm>) => setF((v) => ({ ...v, ...patch }))
   const params = updateParams(cfg, { agent: agentValue(cfg.agent, f) }, digest)
@@ -400,6 +402,15 @@ export function AgentDialog(props: DialogRenderProps) {
         onCheckedChange={(freezeFs) => set({ freezeFs })}
       />
       {f.enabled && !f.freezeFs && <Hint tone="warning">关闭冻结后，快照和备份时磁盘镜像可能不一致。</Hint>}
+      {(syncTimeSupport === 'supported' || f.syncTime) && (
+        <SwitchField
+          label="恢复后同步时钟"
+          description="从暂停或休眠恢复、回滚到含内存的快照、在线迁移、快照和挂起模式备份后，把客户机时间设为主机时间。"
+          checked={f.syncTime}
+          disabled={!f.enabled}
+          onCheckedChange={(syncTime) => set({ syncTime })}
+        />
+      )}
       {f.enabled && <Hint>请确认客户机里已经安装并运行 qemu-guest-agent。</Hint>}
       <FormSection collapsible title="高级选项" defaultOpen={!!f.type}>
         <FormField label="类型" name="type">

@@ -174,9 +174,21 @@ export function updateSnapshotDescription(node: string, type: GuestType, vmid: n
   return put(`${guestBase(node, type, vmid)}/snapshot/${encodeURIComponent(snap)}/config`, { description })
 }
 
-export function rollbackSnapshot(node: string, type: GuestType, vmid: number, snap: string, opts: { start?: boolean } = {}) {
+/**
+ * POST .../snapshot/{snap}/rollback. `syncTime` overrides the VM's agent
+ * sync-time-on-resume for this rollback (qemu-server 9.2.19+, VMs only;
+ * undefined = not sent).
+ */
+export function rollbackSnapshot(
+  node: string,
+  type: GuestType,
+  vmid: number,
+  snap: string,
+  opts: { start?: boolean; syncTime?: boolean | undefined } = {},
+) {
   return post<string>(`${guestBase(node, type, vmid)}/snapshot/${encodeURIComponent(snap)}/rollback`, {
     start: opts.start ? 1 : undefined,
+    'sync-time-on-resume': type === 'qemu' && opts.syncTime !== undefined ? (opts.syncTime ? 1 : 0) : undefined,
   })
 }
 

@@ -268,7 +268,7 @@ export function validateLxcStep(step: LxcStepId, form: LxcForm, ctx: LxcValidati
       break
     case 'dns':
       if (form.searchdomain.trim() && !isDnsName(form.searchdomain.trim())) e.searchdomain = '域名格式不对'
-      if (form.nameserver.trim() && !isAddressList(form.nameserver)) e.nameserver = '请输入 IP 地址，多个用空格分隔'
+      if (form.nameserver.trim() && !isAddressList(form.nameserver)) e.nameserver = '请输入 IP 地址，多个用逗号分隔'
       break
     case 'confirm':
       break
