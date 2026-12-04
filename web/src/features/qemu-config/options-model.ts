@@ -130,6 +130,7 @@ export function optionSummary(key: OptionKey, cfg: Config, vmName?: string): str
         '启用',
         a.fstrim && '迁移后 fstrim',
         !a.freezeFs && '不冻结文件系统',
+        a.syncTime && '恢复后同步时钟',
         a.type && a.type !== 'virtio' && `类型 ${a.type.toUpperCase()}`,
       ]
         .filter(Boolean)

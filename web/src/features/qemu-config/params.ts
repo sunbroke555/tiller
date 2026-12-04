@@ -199,6 +199,19 @@ export const LIMIT_KEYS = ['mbps_rd', 'mbps_wr', 'iops_rd', 'iops_wr', 'mbps_rd_
 
 const on = (v: string | undefined) => v === '1' || v === 'on' || v === 'yes' || v === 'true'
 
+/**
+ * Deprecated byte-based limits (qemu-server 9.2.24). PVE turns bps* into
+ * mbps* when it parses a drive and refuses a drive with both, so Tiller only
+ * writes the mbps variants and converts these on an edit.
+ */
+const LEGACY_BPS = ['bps', 'bps_rd', 'bps_wr'] as const
+
+/** bytes/s → MB/s with the precision PVE uses for the conversion. */
+function bpsToMbps(v: string | undefined): number | undefined {
+  if (v === undefined || v === '' || !Number.isFinite(Number(v))) return undefined
+  return Number((Number(v) / (1024 * 1024)).toFixed(3))
+}
+
 export function diskOptionsFrom(value: string | undefined, defaults: Partial<DiskOptions> = {}): DiskOptions {
   const d = parseDrive(value)
   const opts: DiskOptions = {
@@ -214,6 +227,11 @@ export function diskOptionsFrom(value: string | undefined, defaults: Partial<Dis
   for (const k of LIMIT_KEYS) {
     if (d[k] !== undefined && d[k] !== '') opts[k] = Number(d[k])
   }
+  // Show legacy bps_rd / bps_wr in the MB/s fields.
+  if (opts.mbps_rd === undefined) opts.mbps_rd = bpsToMbps(d.bps_rd)
+  if (opts.mbps_wr === undefined) opts.mbps_wr = bpsToMbps(d.bps_wr)
+  if (opts.mbps_rd === undefined) delete opts.mbps_rd
+  if (opts.mbps_wr === undefined) delete opts.mbps_wr
   return opts
 }
 
@@ -229,6 +247,9 @@ function applyDiskOptions(drive: Record<string, PropertyValue>, o: DiskOptions, 
   out.replicate = o.replicate ? undefined : '0'
   out.aio = o.aio
   for (const k of LIMIT_KEYS) out[k] = o[k]
+  // The form carries bps_rd / bps_wr as mbps_*; the total bps becomes mbps.
+  if (out.bps !== undefined && out.bps !== null && out.mbps === undefined) out.mbps = bpsToMbps(String(out.bps))
+  for (const k of LEGACY_BPS) delete out[k]
   return out
 }
 
@@ -464,6 +485,8 @@ export interface AgentForm {
   enabled: boolean
   fstrim: boolean
   freezeFs: boolean
+  /** sync-time-on-resume (qemu-server 9.2.19+): set the guest clock after resume, rollback, migration… */
+  syncTime: boolean
   type: string | undefined
 }
 
@@ -474,6 +497,7 @@ export function agentFormFrom(value: string | undefined): AgentForm {
     enabled: on(a.enabled),
     fstrim: on(a.fstrim_cloned_disks),
     freezeFs: freeze === undefined ? true : on(freeze),
+    syncTime: on(a['sync-time-on-resume']),
     type: a.type,
   }
 }
@@ -487,6 +511,8 @@ export function agentValue(old: string | undefined, f: AgentForm): string {
       enabled: f.enabled ? '1' : '0',
       fstrim_cloned_disks: f.fstrim ? '1' : undefined,
       'freeze-fs': f.freezeFs ? undefined : '0',
+      // Off is the default; like the official editor only an enabled option is written.
+      'sync-time-on-resume': f.syncTime ? '1' : undefined,
       type: f.type,
     },
     'enabled',

@@ -366,7 +366,7 @@ function diskSummary(value: string): string {
     d.backup === '0' && '不备份',
     d.replicate === '0' && '不复制',
     d.aio && `AIO ${d.aio}`,
-    (d.mbps_rd || d.mbps_wr || d.iops_rd || d.iops_wr) && '限速',
+    (d.mbps || d.mbps_rd || d.mbps_wr || d.iops || d.iops_rd || d.iops_wr || d.bps || d.bps_rd || d.bps_wr) && '限速',
   ])
 }
 
