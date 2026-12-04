@@ -382,6 +382,10 @@
   - 用户操作：quorum、master、各节点 LRM 状态、各资源状态；Arm/Disarm HA（disarm 时资源 freeze 或 ignore）。
   - API：`GET /cluster/ha`；`GET /cluster/ha/status`；`GET /cluster/ha/status/current`；`GET /cluster/ha/status/manager_status`；`POST /cluster/ha/status/arm-ha`；`POST /cluster/ha/status/disarm-ha`
   - 要点：disarm-ha 参数 resource-mode=freeze|ignore（9.2 新功能，用于维护）。
+- **节点维护模式** · `ha/ha-node-maintenance` · P3（pve-manager ≥ 9.2.33，`PVE_FEATURES.nodeMaintenance`）
+  - 用户操作：HA 状态里各节点 LRM 旁的「维护」按钮和节点页「更多 → HA 维护模式」：进入/结束维护，显示是否已请求、请求是否还在等 CRM 处理。旧版仍提示 `ha-manager crm-command node-maintenance`。
+  - API：`PUT /nodes/{node}/maintenance`；`GET /cluster/ha/status/current`
+  - 要点：maintenance-mode=enable|disable，需 / 上的 Sys.Modify，返回 null。内部执行 ha-manager crm-command，拒绝时报错信息即 CLI 原文：HA stack is disarmed、node is not online、not tracked by HA yet，界面翻译并保留原文。pve-ha-manager ≥ 5.2.7 的 LRM 条目带 maintenance-requested、maintenance-request-queued；请求排队中或刚发出时两个操作都不可用；已请求或 HA 解除（disarming/disarmed）时不能进入。
 - **HA 资源** · `ha/ha-resources` · P3
   - 用户操作：资源列表（sid、状态、请求状态、节点、最大重启/迁移、failback、auto-rebalance、注释），添加/编辑/删除，迁移/重定位到指定节点。
   - API：`GET /cluster/ha/resources`；`POST /cluster/ha/resources`；`GET /cluster/ha/resources/{sid}`；`PUT /cluster/ha/resources/{sid}`；`DELETE /cluster/ha/resources/{sid}`；`POST /cluster/ha/resources/{sid}/migrate`；`POST /cluster/ha/resources/{sid}/relocate`
@@ -576,6 +580,11 @@
 - **节点版本** · `node-summary/node-version` · P1
   - 用户操作：显示节点 pve-manager 版本。
   - API：`GET /nodes/{node}/version`
+  - 要点：pve-manager ≥ 9.2.37（`PVE_FEATURES.uiVersion`）多返回 ui-version（pve-manager 与 widget-toolkit 版本拼成）。Tiller 每 2 分钟查询所连节点（/cluster/status 中 local=1）的 ui-version，与首次看到的不同时在顶部提示「PVE 已升级到 x，建议刷新」。/version 没有这个字段。
+- **API 访问日志** · `node-summary/node-access-log` · P1（pve-manager ≥ 9.2.31，`PVE_FEATURES.accessLog`）
+  - 用户操作：「系统日志」页切到「API 访问日志」：pveproxy / spiceproxy 的请求，最新在前；实时模式、时间范围、搜索（客户端、用户、路径），筛选用户（可精确匹配）、客户端、方法、状态类别、路径；点请求看详情并按其客户端/用户/路径筛选；统计窗口（总数、请求分布、按客户端/用户/路径组/状态码计数），点某个值把列表限定到它。
+  - API：`GET /nodes/{node}/access-log`；`GET /nodes/{node}/access-log/stats`
+  - 要点：需 Sys.Syslog。分页：limit（≤1000，默认 500）、cursor = 上一页 next-cursor；实时：after = 首页的 head-cursor，complete=0（轮转）或累计超过 5000 条时从头重载。筛选参数 since/until、auth-id、auth-id-exact、client、method、path、search、path-group、min-status/max-status。返回 gaps、dated-copies、invalid-lines、searched-back-to 需提示。每次最多读 512 MiB，节点同时只允许一次扫描，其余返回 503（首页自动重试，实时轮询跳过）。非 root@pam 的查询参数值被隐去，只显示。stats 参数 top、bucket，返回 total、histogram、clients/auth-ids/path-groups/statuses（rows、others、truncated）、stopped。
 
 ### 3.2 Shell
 
@@ -632,7 +641,7 @@
 - **DNS** · `node-system/node-dns` · P2
   - 用户操作：搜索域与最多 3 个 DNS 服务器。
   - API：`GET /nodes/{node}/dns`；`PUT /nodes/{node}/dns`
-  - 要点：search、dns1..dns3。
+  - 要点：search、dns1..dns3。pve-manager ≥ 9.2.35（`PVE_FEATURES.nodeDnsSearchDomains`）GET 返回 search 行的全部域名（空格分隔），表单可编辑多个；旧版只返回第一个，表单仍限一个域名。
 - **Hosts** · `node-system/node-hosts` · P2
   - 用户操作：直接编辑 /etc/hosts 文本。
   - API：`GET /nodes/{node}/hosts`；`POST /nodes/{node}/hosts`
@@ -667,6 +676,14 @@
 - **包版本** · `node-updates/apt-versions` · P2
   - 用户操作：同 Summary 的 Package versions。
   - API：`GET /nodes/{node}/apt/versions`
+- **APT 历史** · `node-updates/apt-history` · P2（pve-manager ≥ 9.2.31，`PVE_FEATURES.aptHistory`）
+  - 用户操作：「更新 → 历史」：过去的 APT 事务（开始时间、用时、命令行、发起人、改动摘要、状态 成功/失败/已中断/正在运行），标出 Debian / Ceph 大版本升级；按状态、大版本、日期、改动的软件包筛选，搜索命令行/用户。打开事务看软件包列表（可复制、点包看已安装的变更日志）、按源码包分组的变更日志、终端输出（带颜色）。有运行中的事务时每 5 秒只查最新一条，变了再整表刷新。
+  - API：`GET /nodes/{node}/apt/history`（limit）；`GET /nodes/{node}/apt/transaction-changelogs`；`GET /nodes/{node}/apt/termlog`；`GET /nodes/{node}/apt/installed-changelog`
+  - 要点：处理器在 Rust 绑定（Proxmox::APT::HistoryAPI）里，字段取自 proxmoxlib.js：start-time、start-index（同一秒多个事务）、end-time（缺失 = 中断或仍在运行）、command-line、requested-by、comment、error、running（0/1 或布尔）、packages[action、package、arch、old-version、new-version、automatic]。事务详情参数 start-time + start-index；termlog 加 format=styled（SGR 转义，每个序列设定完整样式），需 Sys.Syslog；其余 Sys.Audit。installed-changelog：name、since-version、to-version，404 = 未安装或没带文档。大版本按 base-files / ceph-base 的主版本号变化判断。
+- **待更新软件包的变更日志** · `node-updates/apt-update-changelogs` · P2（pve-manager ≥ 9.2.31）
+  - 用户操作：「可更新」里的「全部变更日志」：按源码包分组、只列新版本的条目。
+  - API：`GET /nodes/{node}/apt/update-changelogs`
+  - 要点：需 Sys.Modify（从软件源下载）。返回与 transaction-changelogs 相同的分组：source、packages、entries[version、distributions、urgency、maintainer、date、changes]、error、unlisted-version。同一版本起列出更新和软件源只需 Sys.Audit（刷新索引、看变更日志、改软件源仍需 Sys.Modify），审计员也能打开「可更新」。
 
 ### 3.7 Firewall
 
