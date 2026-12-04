@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 
 import { request, type Page } from '@playwright/test'
 
-import { addPasswordInstance, appUrl, env, expect, labApiUrl, openPalette, test, testConnection, type PveApi } from '../fixtures'
+import { addPasswordInstance, appUrl, expect, labApiUrl, openPalette, test, testConnection, type PveApi } from '../fixtures'
 
 // Area shell-polish: datacenter summary, pools, tags, resource tree,
 // permission-aware actions, account (password + TOTP), consent banner,
@@ -334,16 +334,31 @@ test('instance consent text must be accepted before using that instance', async 
 
 test.describe('logged out', () => {
   test.use({ storageState: { cookies: [], origins: [] } })
-  test('a stale Tiller session requires login before opening the requested instance', async ({ page, context }) => {
-    await context.addCookies([{ name: 'TillerSession', value: 'expired-session', url: env.baseURL }])
+  test('a stale Tiller session explains why login is required and keeps the requested instance', async ({ page }) => {
+    const admin = testConnection()
+    const signIn = async () => {
+      await page.getByLabel('用户名').fill(admin.username)
+      await page.getByLabel('密码', { exact: true }).fill(admin.password)
+      await page.getByRole('button', { name: '登录', exact: true }).click()
+    }
+    await page.goto('/login')
+    await expect(page.getByRole('heading', { name: '登录 Tiller' })).toBeVisible()
+    const expired = page.getByText('登录已过期，请重新登录')
+    await expect(expired).toHaveCount(0)
+    await signIn()
+    await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
+    // Simulate returning after expiry. Leave the old page first so no active
+    // query can observe the revocation and clear its marker before the visit.
+    await page.goto('about:blank')
+    const { session } = await (await page.request.get('/api/auth/session')).json()
+    const revoked = await page.request.post('/api/auth/logout', { headers: { CSRFPreventionToken: session.csrfToken } })
+    expect(revoked.status()).toBe(204)
+
     await page.goto('/datacenter')
     await expect(page.getByRole('heading', { name: '登录 Tiller' })).toBeVisible()
-    expect((await (await page.request.get('/api/auth/session')).json()).session).toBeNull()
+    await expect(expired).toBeVisible()
     await expect(page.getByRole('heading', { name: '数据中心', exact: true })).toHaveCount(0)
-    const admin = testConnection()
-    await page.getByLabel('用户名').fill(admin.username)
-    await page.getByLabel('密码', { exact: true }).fill(admin.password)
-    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await signIn()
     await expect(page).toHaveURL(appUrl('/datacenter'))
     await expect(page.getByRole('heading', { name: '数据中心', exact: true }).first()).toBeVisible()
   })

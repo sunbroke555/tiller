@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { ArrowRight, BookOpen, Eye, EyeOff, Loader2, LockKeyhole } from 'lucide-react'
 import { loginLocal, type AuthState } from '@/api/local-auth'
+import { getLogoutReason } from '@/api/session'
 import { AmbientBackground } from '@/components/AmbientBackground'
 import { GlassCard } from '@/components/GlassCard'
 import { Logo } from '@/components/Logo'
@@ -10,6 +11,7 @@ import { Label } from '@/components/ui/label'
 import { ThemeQuickSwitch } from './ThemeQuickSwitch'
 
 export function LocalLoginPage({ setup, onSuccess }: { setup: boolean; onSuccess: (state: AuthState) => void }) {
+  const reason = getLogoutReason()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -37,6 +39,11 @@ export function LocalLoginPage({ setup, onSuccess }: { setup: boolean; onSuccess
           <div className="p-6 sm:p-9">
             <h1 className="font-sans text-2xl font-semibold">{setup ? '设置管理员' : '登录 Tiller'}</h1>
             <p className="mt-2 mb-8 text-sm leading-relaxed text-muted-foreground">{setup ? '创建你的 Tiller 账户，开始管理所有 PVE。' : '一个账户，管理所有实例。'}</p>
+            {!setup && (reason === 'expired' || reason === 'unauthorized') && (
+              <p role="status" className="mb-4 text-sm text-muted-foreground">
+                {reason === 'expired' ? '登录已过期，请重新登录' : '登录状态已失效，请重新登录'}
+              </p>
+            )}
             <form onSubmit={(e) => void submit(e)} className="grid gap-5">
               {error && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
               <div className="grid gap-2"><Label htmlFor="admin-username">{setup ? '管理员用户名' : '用户名'}</Label><Input id="admin-username" autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus maxLength={40} value={username} onChange={(e) => setUsername(e.target.value)} className="h-12 rounded-xl pointer-coarse:h-12" />{setup && <p className="text-xs text-muted-foreground">3 到 40 位字母、数字、下划线、点或短横线。</p>}</div>

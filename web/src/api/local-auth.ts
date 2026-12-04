@@ -1,4 +1,4 @@
-import { clearSession, getSession, setSession, type Session } from './session'
+import { clearSession, getLogoutReason, getSession, hasSessionMarker, setSession, type Session } from './session'
 
 export interface AuthState { setupRequired: boolean; session: Session | null }
 export const authKey = ['tiller-auth'] as const
@@ -18,7 +18,7 @@ export async function localAuthRequest<T>(path: string, input?: unknown): Promis
 export async function fetchLocalSession(): Promise<AuthState> {
   const state = await localAuthRequest<AuthState>('session')
   if (state.session) setSession(state.session)
-  else clearSession('expired')
+  else if (getSession() || hasSessionMarker() || getLogoutReason() === 'expired') clearSession('expired')
   return state
 }
 
