@@ -258,6 +258,12 @@ export interface ConfigChanges {
 }
 
 /**
+ * Read-only guest config keys that a config update must never carry: `meta`
+ * (guest identity, creation time; PVE refuses deleting or changing it).
+ */
+export const READ_ONLY_CONFIG_KEYS: ReadonlySet<string> = new Set(['meta'])
+
+/**
  * Compare the edited fields with the loaded config. Only keys present in
  * `after` (plus `opts.keys`) are considered, so a form passes just the fields
  * it manages and never deletes unrelated settings. Values compare as strings
@@ -268,7 +274,7 @@ export function configChanges(
   after: ConfigValues,
   opts: { keys?: readonly string[] } = {},
 ): ConfigChanges {
-  const keys = new Set([...Object.keys(after), ...(opts.keys ?? [])])
+  const keys = new Set([...Object.keys(after), ...(opts.keys ?? [])].filter((k) => !READ_ONLY_CONFIG_KEYS.has(k)))
   const set: Record<string, string> = {}
   const del: string[] = []
   for (const key of keys) {

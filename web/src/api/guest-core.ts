@@ -26,7 +26,8 @@ export interface GuestStatusCurrent {
   /** QEMU: running, paused, suspended, prelaunch, shutdown, … */
   qmpstatus?: string
   cpu?: number
-  cpus?: number
+  /** Number since pve-container 6.1.21; a string for older CTs with only cpulimit (use parseCpus). */
+  cpus?: number | string
   mem?: number
   maxmem?: number
   memhost?: number
@@ -50,6 +51,8 @@ export interface GuestStatusCurrent {
   agent?: PveBool
   'running-machine'?: string
   'running-qemu'?: string
+  /** Guest identity: unique ID (PVE 9.2.33+, absent until assigned). */
+  uid?: string
   spice?: PveBool
   serial?: PveBool
   /** LXC: "lxc". */
@@ -103,6 +106,8 @@ export interface GuestConfig {
   swap?: number
   unprivileged?: PveBool
   lock?: string
+  /** Read-only guest identity (uid, rtime, ctime, creation-qemu); never send it back. */
+  meta?: string
   [key: string]: string | number | undefined
 }
 

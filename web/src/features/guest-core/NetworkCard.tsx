@@ -99,7 +99,7 @@ export function NetworkCard({ type, running, agentEnabled, data, loading, error,
         }
       />
       {(hostname || os) && running && (
-        <dl className="mb-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+        <dl className="mb-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-xs">
           {hostname && (
             <>
               <dt className="text-muted-foreground">主机名</dt>

@@ -863,7 +863,8 @@ export interface NodeGuestEntry {
   lock?: string
   tags?: string
   cpu?: number
-  cpus?: number
+  /** A string for older containers with only cpulimit set (pve-container < 6.1.21). */
+  cpus?: number | string
   mem?: number
   maxmem?: number
   disk?: number
@@ -887,7 +888,7 @@ export function nodeGuestRows(node: string, qemu: readonly NodeGuestEntry[], lxc
     if (g.lock) out.lock = g.lock
     if (g.tags) out.tags = g.tags
     if (g.cpu !== undefined) out.cpu = g.cpu
-    if (g.cpus !== undefined) out.maxcpu = g.cpus
+    if (g.cpus !== undefined && g.cpus !== '' && Number.isFinite(Number(g.cpus))) out.maxcpu = Number(g.cpus)
     if (g.mem !== undefined) out.mem = g.mem
     if (g.maxmem !== undefined) out.maxmem = g.maxmem
     if (g.disk !== undefined) out.disk = g.disk

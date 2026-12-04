@@ -9,6 +9,7 @@ import { DASH, formatBytes, formatPercent, formatRate, formatUptime, formatUsage
 import { cn } from '@/lib/utils'
 import { METRIC_TEXT, USAGE_HINT, usageTone, type MetricTone } from '@/lib/metric-status'
 
+import { parseCpus } from './identity'
 import { field, lastValue } from './rrd'
 
 interface StatTilesProps {
@@ -31,7 +32,7 @@ export function StatTiles({ guest, status, rrd }: StatTilesProps) {
   )
   // status/current samples CPU instantly (often 0); resources are averaged by pvestatd.
   const cpu = guest.cpu ?? status?.cpu
-  const cpus = status?.cpus ?? guest.maxcpu
+  const cpus = parseCpus(status?.cpus) ?? guest.maxcpu
   const mem = status?.mem ?? guest.mem
   const maxmem = status?.maxmem ?? guest.maxmem
   const disk = status?.disk ?? guest.disk

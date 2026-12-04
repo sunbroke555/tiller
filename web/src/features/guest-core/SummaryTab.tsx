@@ -98,7 +98,8 @@ export default function SummaryTab({ node, type, vmid, guest }: GuestTabProps) {
           agentResponds={type === 'qemu' && running && agentEnabled ? (ips.isSuccess ? true : ips.isError ? false : undefined) : undefined}
         />
         {type === 'qemu' && <AgentStatsCard node={node} vmid={vmid} active={agentOk} />}
-        <div className="grid gap-(--row-gap) lg:grid-cols-3">
+        {/* Cards grow with their content (no fixed row height), so long names never cut off the IP list. */}
+        <div className="grid gap-(--row-gap) *:min-w-0 lg:grid-cols-3">
           <NetworkCard
             type={type}
             running={running}

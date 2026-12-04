@@ -82,6 +82,8 @@ export interface GuestResource extends ResourceBase {
   netin?: number
   netout?: number
   uptime?: number
+  /** Guest identity: unique ID (PVE 9.2.33+, absent until assigned). */
+  uid?: string
 }
 
 export interface StorageResource extends ResourceBase {
