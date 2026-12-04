@@ -236,6 +236,8 @@ export interface BackupConfigInfo {
   cores?: string
   sockets?: string
   unprivileged?: boolean
+  /** Unique ID of the backed-up guest (`meta: …,uid=…`, PVE 9.2.33+). */
+  uid?: string
   /** Storages the backed-up disks came from ("" for raw devices). */
   storages: string[]
 }
@@ -275,6 +277,10 @@ export function parseBackupConfig(text: string | null | undefined): BackupConfig
       info[key] = value
     } else if (key === 'unprivileged') {
       info.unprivileged = value === '1'
+    } else if (key === 'meta') {
+      // Like the official restore window: /(?:^|,)uid=([^,]+)/ on the meta property string.
+      const uid = /(?:^|,)uid=([^,\s]+)/.exec(value)?.[1]
+      if (uid) info.uid = uid
     } else if (key === 'rootfs' || /^mp\d+$/.test(key)) {
       const vol = parseMountPoint(value).volume
       // Bind mounts (/path) are not restored; skip them.
@@ -309,6 +315,11 @@ export interface RestoreForm {
   liveRestore: boolean
   /** LXC: keep from backup, or force unprivileged (1) / privileged (0). */
   unprivileged: 'keep' | '1' | '0'
+  /**
+   * Overwrite a guest whose unique ID differs from the backup's
+   * (allow-identity-mismatch, PVE 9.2.33+; only sent with overwrite).
+   */
+  allowIdentityMismatch?: boolean
   name?: string
   memory?: number
   cores?: number
@@ -319,6 +330,7 @@ export interface RestoreForm {
 export function restoreParams(type: GuestType, volid: string, form: RestoreForm): Params {
   const params: Params = { vmid: form.vmid }
   if (form.overwrite) params.force = 1
+  if (form.overwrite && form.allowIdentityMismatch) params['allow-identity-mismatch'] = 1
   if (form.storage) params.storage = form.storage
   if (form.bwlimitMiB !== undefined && Number.isFinite(form.bwlimitMiB)) params.bwlimit = Math.round(form.bwlimitMiB * 1024)
   if (form.unique) params.unique = 1
@@ -339,6 +351,29 @@ export function restoreParams(type: GuestType, volid: string, form: RestoreForm)
     params.archive = volid
   }
   return params
+}
+
+/**
+ * Whether restoring a backup over an existing guest needs
+ * allow-identity-mismatch (PVE 9.2.33+ refuses a backup with another uid,
+ * `force` alone is not enough), as the official restore window decides it:
+ *  - 'mismatch': both have a uid and they differ — the option is required;
+ *  - 'unknown': the backup config or the guest status could not be read —
+ *    offer the option, but it may not be needed;
+ *  - 'ok': no backup uid, the guest has none yet, or they are equal.
+ */
+export type RestoreIdentityCheck = 'mismatch' | 'unknown' | 'ok'
+
+export function restoreIdentityCheck(o: {
+  configFailed: boolean
+  backupUid: string | undefined
+  statusFailed: boolean
+  guestUid: string | undefined
+}): RestoreIdentityCheck {
+  if (o.configFailed) return 'unknown'
+  if (!o.backupUid) return 'ok'
+  if (o.statusFailed) return 'unknown'
+  return o.guestUid && o.guestUid !== o.backupUid ? 'mismatch' : 'ok'
 }
 
 /** DNS-name check of the official restore dialog (name / hostname override). */

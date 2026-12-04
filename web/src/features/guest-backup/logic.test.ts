@@ -16,6 +16,7 @@ import {
   notificationModeFromDefaults,
   parseBackupConfig,
   parseRetention,
+  restoreIdentityCheck,
   restoreParams,
   suggestSnapshotName,
   unescapeNotesTemplate,
@@ -315,5 +316,46 @@ describe('display helpers', () => {
   it('round-trips file-restore paths as UTF-8 base64', () => {
     expect(encodeFilePath('/')).toBe('Lw==')
     expect(decodeFilePath(encodeFilePath('/drive-scsi0.img.fidx/part/1/etc/中文.conf'))).toBe('/drive-scsi0.img.fidx/part/1/etc/中文.conf')
+  })
+})
+
+describe('restore over a guest with another identity (PVE 9.2.33+)', () => {
+  // /vzdump/extractconfig of a VM backup made on 9.2.33+: the meta property carries the uid.
+  const backup = `boot: order=scsi0
+cores: 2
+memory: 2048
+meta: creation-qemu=10.1.2,ctime=1763000000,rtime=1763600000123,uid=k7m2q4x9b3n5p6r8t2v4
+name: web
+scsi0: local-lvm:vm-100-disk-0,size=32G
+#qmdump#map:scsi0:drive-scsi0:local-lvm:raw:
+
+[before-upgrade]
+meta: uid=zzzzzzzzzzzzzzzzzzzz
+`
+
+  it('reads the uid of the backup from meta, not from snapshot sections', () => {
+    expect(parseBackupConfig(backup).uid).toBe('k7m2q4x9b3n5p6r8t2v4')
+    expect(parseBackupConfig('arch: amd64\nhostname: ct\nmeta: rtime=1,uid=abcdefghijklmnopqrst\n').uid).toBe('abcdefghijklmnopqrst')
+    expect(parseBackupConfig('name: old\nmeta: creation-qemu=8.1.2,ctime=1700000000\n').uid).toBeUndefined()
+  })
+
+  it('decides like the official restore window', () => {
+    const uid = 'k7m2q4x9b3n5p6r8t2v4'
+    expect(restoreIdentityCheck({ configFailed: false, backupUid: uid, statusFailed: false, guestUid: 'aaaaaaaaaaaaaaaaaaaa' })).toBe('mismatch')
+    expect(restoreIdentityCheck({ configFailed: false, backupUid: uid, statusFailed: false, guestUid: uid })).toBe('ok')
+    // The guest has no uid yet (older node, or no config change since the upgrade).
+    expect(restoreIdentityCheck({ configFailed: false, backupUid: uid, statusFailed: false, guestUid: undefined })).toBe('ok')
+    // A backup from before guest identities never conflicts.
+    expect(restoreIdentityCheck({ configFailed: false, backupUid: undefined, statusFailed: true, guestUid: undefined })).toBe('ok')
+    expect(restoreIdentityCheck({ configFailed: true, backupUid: undefined, statusFailed: false, guestUid: undefined })).toBe('unknown')
+    expect(restoreIdentityCheck({ configFailed: false, backupUid: uid, statusFailed: true, guestUid: undefined })).toBe('unknown')
+  })
+
+  it('sends allow-identity-mismatch only when overwriting', () => {
+    const base: RestoreForm = { overwrite: true, vmid: 100, unique: false, start: false, haManaged: false, liveRestore: false, unprivileged: 'keep' }
+    expect(restoreParams('qemu', 'v', { ...base, allowIdentityMismatch: true })).toMatchObject({ force: 1, 'allow-identity-mismatch': 1 })
+    expect(restoreParams('lxc', 'v', { ...base, allowIdentityMismatch: true })).toMatchObject({ force: 1, restore: 1, 'allow-identity-mismatch': 1 })
+    expect(restoreParams('qemu', 'v', base)).not.toHaveProperty('allow-identity-mismatch')
+    expect(restoreParams('qemu', 'v', { ...base, overwrite: false, allowIdentityMismatch: true })).not.toHaveProperty('allow-identity-mismatch')
   })
 })

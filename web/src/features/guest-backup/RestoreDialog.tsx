@@ -2,9 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { CopyPlus, Loader2, RotateCcw } from 'lucide-react'
 
 import { backupGuestType, startRestore, useBackupConfig, type BackupVolume } from '@/api/guest-backup'
+import { useGuestStatus } from '@/api/guest-core'
+import { usePveFeature } from '@/api/pve-features'
 import { fetchNextId, useNodeStorages } from '@/api/queries'
 import type { GuestType } from '@/api/types'
 import {
+  CheckboxField,
   FieldInput,
   FormDialog,
   FormField,
@@ -20,7 +23,7 @@ import { runTask, type TaskHandle } from '@/components/tasks/tracker'
 import { formatBytes, formatDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { allStoragesAvailable, backupFileName, parseBackupConfig, restoreParams, validateGuestName } from './logic'
+import { allStoragesAvailable, backupFileName, parseBackupConfig, restoreIdentityCheck, restoreParams, validateGuestName } from './logic'
 import { ChoiceCards, Notice } from './ui'
 
 export interface RestoreTarget {
@@ -84,6 +87,7 @@ export function RestoreDialog({ open, onOpenChange, node, backup, type: typeProp
   const [cores, setCores] = useState<number | undefined>(undefined)
   const [sockets, setSockets] = useState<number | undefined>(undefined)
   const [confirm, setConfirm] = useState('')
+  const [allowMismatch, setAllowMismatch] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -101,7 +105,27 @@ export function RestoreDialog({ open, onOpenChange, node, backup, type: typeProp
     setCores(undefined)
     setSockets(undefined)
     setConfirm('')
+    setAllowMismatch(false)
   }, [open, target?.vmid])
+
+  // Guest identity (PVE 9.2.33+): a backup with another uid than the guest
+  // it overwrites needs allow-identity-mismatch. Like the official window,
+  // compare the uid in the backup's meta with the one in status/current.
+  const identitySupport = usePveFeature('guestIdentity', node)
+  const overwriting = open && !!target && overwrite && !!type
+  const guestStatus = useGuestStatus(node, type ?? 'qemu', target?.vmid ?? 0, {
+    enabled: overwriting && !!info.uid && identitySupport !== 'unsupported',
+    refetchInterval: false,
+    retry: false,
+  })
+  const identity = restoreIdentityCheck({
+    configFailed: config.isError,
+    backupUid: info.uid,
+    statusFailed: guestStatus.isError,
+    guestUid: guestStatus.data?.uid,
+  })
+  // A known mismatch implies a node that knows the option; otherwise only offer it where supported.
+  const offerMismatch = overwriting && (identity === 'mismatch' || (identity === 'unknown' && identitySupport === 'supported'))
 
   // Suggest the next free ID once, without overwriting what the user typed meanwhile.
   const wantsId = open && !(target && overwrite)
@@ -134,7 +158,8 @@ export function RestoreDialog({ open, onOpenChange, node, backup, type: typeProp
   const confirmOk = !isOverwrite || confirm.trim() === String(target!.vmid)
   const vmidOk = isOverwrite || (vmid !== undefined && validity === 'free')
   const storageOk = !needStorage || !!storage
-  const disabled = !vmidOk || !storageOk || !!nameError || !confirmOk || targetRunning
+  const mismatchBlocks = isOverwrite && identity === 'mismatch' && !allowMismatch
+  const disabled = !vmidOk || !storageOk || !!nameError || !confirmOk || targetRunning || mismatchBlocks
 
   const submit = async () => {
     if (targetVmid === undefined) throw new Error('请填写 VMID')
@@ -148,6 +173,7 @@ export function RestoreDialog({ open, onOpenChange, node, backup, type: typeProp
       haManaged: ha,
       liveRestore: live,
       unprivileged,
+      allowIdentityMismatch: offerMismatch && allowMismatch,
       name,
       memory,
       cores,
@@ -310,6 +336,21 @@ export function RestoreDialog({ open, onOpenChange, node, backup, type: typeProp
               ? `${label} ${target!.vmid} 正在运行。请先关机，再覆盖恢复。`
               : `${label} ${target!.vmid} 当前的全部数据会被永久替换${type === 'lxc' ? '（挂载点卷也会被清除）' : ''}，无法撤销。`}
           </Notice>
+          {offerMismatch && (
+            <div className="grid gap-1.5">
+              {identity === 'mismatch' && (
+                <Notice tone="warning">
+                  备份和现有{type === 'qemu' ? '虚拟机' : '容器'}的唯一 ID 不同，备份可能来自另一台客户机（例如以前用过这个 VMID 的）。要恢复，请勾选下面的选项。
+                </Notice>
+              )}
+              <CheckboxField
+                label="允许恢复其他客户机的备份"
+                description="恢复会替换数据和配置，但客户机保留当前的唯一 ID，不采用备份中的。"
+                checked={allowMismatch}
+                onCheckedChange={setAllowMismatch}
+              />
+            </div>
+          )}
           <FormField label={<>请输入 <span className="font-mono">{target!.vmid}</span> 以确认覆盖</>}>
             <FieldInput
               value={confirm}
