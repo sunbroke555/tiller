@@ -22,6 +22,7 @@ import {
   parseLocationForm,
   parseNetworkSetting,
   parseNextId,
+  parseTokenPolicyForm,
   parseTagList,
   parseTagStyleForm,
   parseUserTagAccessForm,
@@ -29,6 +30,7 @@ import {
   tagListError,
   tagListValue,
   tagStyleValue,
+  tokenPolicyValue,
   userTagAccessValue,
   validateCidr,
   validateColorOverrides,
@@ -37,6 +39,7 @@ import {
   validateLocationForm,
   validateMacPrefix,
   validateNextId,
+  validateTokenPolicy,
   validateWebauthn,
   webauthnValue,
 } from './model'
@@ -136,13 +139,54 @@ describe('forms', () => {
   })
 
   it('next-id', () => {
-    expect(parseNextId(OPTIONS['next-id'])).toEqual({ lower: 200, upper: 3000 })
-    expect(nextIdValue({ lower: 200, upper: undefined })).toBe('lower=200')
-    expect(nextIdValue({ lower: undefined, upper: undefined })).toBeUndefined()
+    expect(parseNextId(OPTIONS['next-id'])).toEqual({ lower: 200, upper: 3000, unique: false, enforce: false })
+    const none = { unique: false, enforce: false }
+    expect(nextIdValue({ lower: 200, upper: undefined, ...none })).toBe('lower=200')
+    expect(nextIdValue({ lower: undefined, upper: undefined, ...none })).toBeUndefined()
     expect(validateNextId({ lower: 5000, upper: 3000 }).upper).toBeDefined()
     expect(validateNextId({ lower: 50, upper: undefined }).lower).toBeDefined()
     expect(validateNextId({ lower: undefined, upper: 99 }).upper).toBeDefined()
     expect(validateNextId({ lower: 200, upper: 3000 })).toEqual({})
+    // Equal boundaries contain no ID, also against the default lower one.
+    expect(validateNextId({ lower: undefined, upper: 100 }).upper).toBeDefined()
+    expect(validateNextId({ lower: 1_000_000, upper: undefined }).upper).toBe('必须大于下限')
+  })
+
+  it('next-id unique / enforce (pve-cluster 9.1.10) and the 1,000,000,000 upper bound', () => {
+    // GET returns the parsed format: flags as 0/1 numbers.
+    const f = parseNextId({ lower: 1000, upper: 1_000_000_000, unique: 1, enforce: 1 })
+    expect(f).toEqual({ lower: 1000, upper: 1_000_000_000, unique: true, enforce: true })
+    expect(validateNextId(f)).toEqual({})
+    expect(validateNextId({ lower: undefined, upper: 1_000_000_001 }).upper).toBeDefined()
+    expect(validateNextId({ lower: 1_000_000_000, upper: undefined }).lower).toBeDefined()
+    expect(nextIdValue(f)).toBe('lower=1000,upper=1000000000,unique=1,enforce=1')
+    expect(nextIdValue({ ...f, unique: false })).toBe('lower=1000,upper=1000000000,enforce=1')
+    expect(describeOption('next-id', { 'next-id': { unique: 1 } })).toBe('从 100 到 1000000（不含） · 不重复使用')
+    expect(describeOption('next-id', { 'next-id': { lower: 500, enforce: 1, unique: 1 } })).toBe('从 500 到 1000000（不含） · 不重复使用 · 强制')
+  })
+
+  it('token policy (DataCenterConfig token-policy, editor of pve-manager 9.2.31)', () => {
+    // Parsed by GET /cluster/options: max-lifetime in seconds, flags as 0/1.
+    const raw = { 'require-expiry': 1, 'max-lifetime': 7_776_000, 'disallow-expiry-extension': 1, 'allow-extension-on-regenerate': 1, 'require-privilege-separation': 1 }
+    const f = parseTokenPolicyForm(raw)
+    expect(f).toMatchObject({ requireExpiry: true, maxDays: 90, disallowExtension: true, allowExtensionOnRegenerate: true, requirePrivsep: true, defaultToMax: false })
+    // Untouched → the option is not resent.
+    expect(optionParams({ 'token-policy': raw }, { 'token-policy': tokenPolicyValue(f) })).toBeNull()
+    // Days that do not round-trip keep the stored seconds while untouched.
+    const odd = parseTokenPolicyForm({ 'max-lifetime': 3601 })
+    expect(odd.maxDays).toBe(0.05)
+    expect(tokenPolicyValue(odd)).toBe('require-expiry=1,max-lifetime=3601')
+    expect(tokenPolicyValue({ ...odd, maxDays: 0.5 })).toBe('require-expiry=1,max-lifetime=43200')
+    // A maximum implies require-expiry; default-to-max needs a maximum; allow-on-regenerate needs disallow.
+    const empty = parseTokenPolicyForm(undefined)
+    expect(tokenPolicyValue(empty)).toBeUndefined()
+    expect(tokenPolicyValue({ ...empty, defaultToMax: true, allowExtensionOnRegenerate: true })).toBeUndefined()
+    expect(tokenPolicyValue({ ...empty, maxDays: 1, defaultToMax: true })).toBe('require-expiry=1,max-lifetime=86400,default-to-max-lifetime=1')
+    expect(optionParams({ 'token-policy': raw }, { 'token-policy': tokenPolicyValue(empty) })).toEqual({ delete: 'token-policy' })
+    expect(validateTokenPolicy({ ...empty, maxDays: 0 }).maxDays).toBeDefined()
+    expect(describeOption('token-policy', { 'token-policy': raw })).toBe('要求过期时间 · 最长 90 天 · 不允许延长 · 重新生成时可延长 · 要求权限分离')
+    expect(describeOption('token-policy', { 'token-policy': 'max-lifetime=43200,default-to-max-lifetime=1' })).toBe('要求过期时间 · 最长 12 小时 · 默认最长有效期')
+    expect(describeOption('token-policy', {})).toBeUndefined()
   })
 
   it('CRS drops auto-rebalance settings it cannot use', () => {

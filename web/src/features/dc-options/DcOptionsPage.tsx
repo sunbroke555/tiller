@@ -13,6 +13,7 @@ import {
   HeartPulse,
   Keyboard,
   KeyRound,
+  KeySquare,
   Languages,
   Layers,
   Lock,
@@ -33,6 +34,7 @@ import { toast } from 'sonner'
 
 import { useDcOptions } from '@/api/dc-options'
 import { usePermissions } from '@/api/permissions'
+import { usePveFeature } from '@/api/pve-features'
 import { useClusterStatus, useNodes } from '@/api/queries'
 import { SUBSCRIPTION_LABEL, subscriptionLevel } from '@/features/datacenter/summary'
 import { NotFoundPage } from '@/features/NotFoundPage'
@@ -50,6 +52,7 @@ import {
   MaxWorkersDialog,
   NetworkSettingDialog,
   NextIdDialog,
+  TokenPolicyDialog,
   SelectOptionDialog,
   TextOptionDialog,
   U2fDialog,
@@ -119,7 +122,7 @@ const SECTIONS: { id: string; title: string; rows: RowDef[] }[][] = [
         { key: 'replication', label: '复制设置', icon: Repeat, defaultText: '默认（secure，集群网络）' },
         { key: 'bwlimit', label: '带宽限制', icon: Gauge, defaultText: '不限制' },
         { key: 'max_workers', label: '批量操作最大并发', icon: Layers, defaultText: '默认（4）' },
-        { key: 'next-id', label: 'VMID 自动分配范围', icon: Hash, defaultText: '默认（100 起）' },
+        { key: 'next-id', label: '客户机 ID 自动分配', icon: Hash, defaultText: '默认（100 起）' },
       ],
     },
     {
@@ -151,6 +154,11 @@ const SECTIONS: { id: string; title: string; rows: RowDef[] }[][] = [
       ],
     },
     {
+      id: 'tokens',
+      title: 'API 令牌',
+      rows: [{ key: 'token-policy', label: 'API 令牌策略', icon: KeySquare, defaultText: '无（不限制）', hint: '新建和修改 API 令牌时的过期时间与权限分离规则' }],
+    },
+    {
       id: 'other',
       title: '其他',
       rows: [
@@ -176,6 +184,10 @@ function OptionsView() {
   const options = query.data
   const [dialog, setDialog] = useState<OptionKey | null>(null)
   const localNode = useLocalNode()
+  const nextIdSupport = usePveFeature('nextIdUnique')
+  const tokenPolicySupport = usePveFeature('tokenPolicy')
+  // New options are hidden on PVE versions without them (unless already set).
+  const hidden = (s: { id: string }) => s.id === 'tokens' && tokenPolicySupport === 'unsupported' && !options?.['token-policy']
 
   if (query.isError && !options) return <ErrorCard error={query.error} onRetry={() => void query.refetch()} title="无法读取数据中心选项" />
 
@@ -218,7 +230,7 @@ function OptionsView() {
       <div className="grid gap-(--section-gap) lg:grid-cols-2 lg:items-start">
         {SECTIONS.map((column, i) => (
           <div key={i} className="grid min-w-0 gap-(--section-gap)">
-            {column.map((section) => (
+            {column.filter((s) => !hidden(s)).map((section) => (
               <Section key={section.id} id={`dc-${section.id}`} title={section.title}>
                 {options ? section.rows.map(row) : <RowsSkeleton rows={section.rows.length} />}
               </Section>
@@ -290,7 +302,7 @@ function OptionsView() {
       <NetworkSettingDialog {...props('replication')} optionKey="replication" node={localNode} />
       <BwlimitDialog {...props('bwlimit')} />
       <MaxWorkersDialog {...props('max_workers')} />
-      <NextIdDialog {...props('next-id')} />
+      <NextIdDialog {...props('next-id')} extended={nextIdSupport !== 'unsupported'} />
       <SelectOptionDialog
         {...props('ha')}
         optionKey="ha"
@@ -313,6 +325,7 @@ function OptionsView() {
       />
       <WebauthnDialog {...props('webauthn')} />
       <U2fDialog {...props('u2f')} />
+      <TokenPolicyDialog {...props('token-policy')} />
       <TagStyleDialog {...props('tag-style')} />
       <UserTagAccessDialog {...props('user-tag-access')} />
       <RegisteredTagsDialog {...props('registered-tags')} />

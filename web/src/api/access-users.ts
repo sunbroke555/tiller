@@ -14,12 +14,15 @@
 //   PUT               /access/password
 //   GET               /access/permissions?userid=    (a user's or a token's effective privileges)
 //   GET               /access/domains
+//   GET               /cluster/options               (token-policy, readable without Sys.Audit since 9.2.31)
 //
 // None of these return a digest; the official UI does not guard edits either.
 
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, type QueryClient } from '@tanstack/react-query'
 
 import { del, get, p, post, put, type Params } from './client'
+import { clusterOptionsKey } from './shell'
+import { tryParsePropertyString } from '@/lib/propstring'
 import type { PveBool } from './types'
 import type { TfaEntry } from './shell'
 import type { PermissionMap } from '@/lib/permissions'
@@ -195,7 +198,74 @@ export const deleteGroup = (groupid: string) => del(p`/access/groups/${groupid}`
 
 export const createToken = (userid: string, tokenid: string, params: Params) =>
   post<TokenSecret>(p`/access/users/${userid}/token/${tokenid}`, params)
-export const updateToken = (userid: string, tokenid: string, params: Params) => put(p`/access/users/${userid}/token/${tokenid}`, params)
+/** PUT …/token/{tokenid}; with regenerate=1 the answer carries the new secret. */
+export const updateToken = (userid: string, tokenid: string, params: Params) =>
+  put<Partial<TokenSecret> | null>(p`/access/users/${userid}/token/${tokenid}`, params)
 export const regenerateToken = (userid: string, tokenid: string) =>
   put<TokenSecret>(p`/access/users/${userid}/token/${tokenid}`, { regenerate: 1 })
 export const deleteToken = (userid: string, tokenid: string) => del(p`/access/users/${userid}/token/${tokenid}`)
+
+// ---------------------------------------------------------- token policy
+
+/**
+ * Datacenter option `token-policy` (pve-cluster 9.1.11, enforced by
+ * libpve-access-control 9.2.2, UI in pve-manager 9.2.31). GET /cluster/options
+ * returns it parsed (an object with 0/1 and seconds) also to users without
+ * Sys.Audit; a string is accepted too.
+ */
+export interface TokenPolicy {
+  requireExpiry: boolean
+  /** Seconds, counted from when the expiration date is set. Implies requireExpiry. */
+  maxLifetime?: number
+  disallowExtension: boolean
+  /** New tokens without a date get the maximum lifetime (needs maxLifetime). */
+  defaultToMax: boolean
+  /** Regenerating the secret may extend despite disallowExtension. */
+  allowExtensionOnRegenerate: boolean
+  requirePrivsep: boolean
+}
+
+export const NO_TOKEN_POLICY: TokenPolicy = {
+  requireExpiry: false,
+  disallowExtension: false,
+  defaultToMax: false,
+  allowExtensionOnRegenerate: false,
+  requirePrivsep: false,
+}
+
+export function parseTokenPolicy(value: unknown): TokenPolicy {
+  let m: Record<string, unknown> = {}
+  if (typeof value === 'string') m = tryParsePropertyString(value)
+  else if (value && typeof value === 'object' && !Array.isArray(value)) m = value as Record<string, unknown>
+  const flag = (k: string) => {
+    const v = m[k]
+    return v === true || (v !== undefined && v !== null && v !== '' && Number(v) === 1)
+  }
+  const max = Number(m['max-lifetime'])
+  return {
+    requireExpiry: flag('require-expiry'),
+    maxLifetime: m['max-lifetime'] !== undefined && Number.isInteger(max) && max >= 1 ? max : undefined,
+    disallowExtension: flag('disallow-expiry-extension'),
+    defaultToMax: flag('default-to-max-lifetime'),
+    allowExtensionOnRegenerate: flag('allow-extension-on-regenerate'),
+    requirePrivsep: flag('require-privilege-separation'),
+  }
+}
+
+/**
+ * The current token policy, read fresh (like the official token editor does
+ * before opening). Shares the cluster options cache; any error means "no policy"
+ * — the API enforces it anyway.
+ */
+export async function fetchTokenPolicy(queryClient: QueryClient): Promise<TokenPolicy> {
+  try {
+    const options = await queryClient.fetchQuery({
+      queryKey: clusterOptionsKey(),
+      queryFn: ({ signal }) => get<Record<string, unknown>>('/cluster/options', undefined, { signal }),
+      staleTime: 0,
+    })
+    return parseTokenPolicy(options?.['token-policy'])
+  } catch {
+    return NO_TOKEN_POLICY
+  }
+}

@@ -146,11 +146,25 @@ export function TfaChip({ user }: { user: Pick<UserEntry, 'keys' | 'tfa-locked-u
 // ---------------------------------------------------------------- fields
 
 /** Date input for `expire` (epoch seconds, 0 = never) with a clear button. */
-export function ExpireField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function ExpireField({
+  value,
+  onChange,
+  max,
+  allowNever = true,
+  disabled,
+}: {
+  value: string
+  onChange: (v: string) => void
+  /** Latest selectable day ("YYYY-MM-DD"). */
+  max?: string
+  /** Offer "never" (clear); off when a policy requires a date. */
+  allowNever?: boolean
+  disabled?: boolean
+}) {
   return (
     <div className="flex items-center gap-2">
-      <FieldInput type="date" value={value} onChange={(e) => onChange(e.target.value)} className="min-w-0 flex-1" />
-      {value && (
+      <FieldInput type="date" value={value} max={max} disabled={disabled} onChange={(e) => onChange(e.target.value)} className="min-w-0 flex-1" />
+      {value && allowNever && !disabled && (
         <Button type="button" variant="ghost" size="sm" onClick={() => onChange('')} className="shrink-0 pointer-coarse:h-11">
           <X /> 永不过期
         </Button>

@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { accessKeys, createUser, updateUser, useGroups, useRealms, useUser } from '@/api/access-users'
-import { FieldInput, FormDialog, FormField, FormRow, FormSection, SelectField, SwitchField } from '@/components/form'
+import { FieldInput, FormDialog, FormField, FormRow, SelectField, SwitchField } from '@/components/form'
 import { Skeleton } from '@/components/ui/skeleton'
 
 import {
@@ -65,7 +65,8 @@ export function UserEditDialog({
     .map((r) => ({ value: r.realm, label: r.realm, description: r.comment || r.type }))
     .sort((a, b) => (a.value === 'pve' ? -1 : b.value === 'pve' ? 1 : a.value.localeCompare(b.value)))
   const groupIds = (groups.data ?? []).map((g) => g.groupid).sort()
-  const keysLocked = !create && isTfaMarker(config.data?.keys)
+  // Legacy key ids only (pve-manager 9.2.31): TFA markers and redacted "x" are not shown.
+  const legacyKeys = !create && config.data?.keys && !isTfaMarker(config.data.keys) ? config.data.keys : undefined
 
   return (
     <FormDialog
@@ -158,16 +159,13 @@ export function UserEditDialog({
             <FieldInput value={form.comment} onChange={(e) => set('comment', e.target.value)} />
           </FormField>
           <SwitchField label="启用" description="停用后这个用户（及其 API 令牌）不能登录" checked={form.enable} onCheckedChange={(v) => set('enable', v)} />
-          <FormSection title="高级选项" collapsible>
-            <FormField
-              label="Key IDs"
-              name="keys"
-              error={errors.keys}
-              hint={keysLocked ? '这个用户使用新的两步验证（在“两步验证”中管理），不能再设置旧的 Yubico Key ID。' : '旧版 Yubico OTP 的 Key ID，多个用逗号分隔。'}
-            >
-              <FieldInput value={form.keys} onChange={(e) => set('keys', e.target.value)} disabled={keysLocked} spellCheck={false} />
-            </FormField>
-          </FormSection>
+          {legacyKeys && (
+            <div className="grid gap-1 text-sm" data-testid="legacy-keys">
+              <span className="font-medium">Key IDs（旧版）</span>
+              <code className="font-mono text-[13px] break-all text-muted-foreground">{legacyKeys}</code>
+              <span className="text-xs text-muted-foreground">旧版 Yubico OTP 的 Key ID，只读。第二因素请在“两步验证”中设置。</span>
+            </div>
+          )}
         </>
       )}
     </FormDialog>

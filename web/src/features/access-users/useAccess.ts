@@ -1,4 +1,5 @@
 import { usePermissions } from '@/api/permissions'
+import { usePveFeature } from '@/api/pve-features'
 import { needsPasswordConfirmation } from '@/api/shell'
 import { usePveIdentity } from '@/api/instances'
 
@@ -16,5 +17,7 @@ export function useAccess() {
     groupAllocate: perms.can({ privs: 'Group.Allocate', path: '/access/groups', anywhere: true }),
     /** Everyone but root@pam confirms password and TFA changes with their own password. */
     confirmPassword: needsPasswordConfirmation(self),
+    /** root@pam (its config, tokens, TFA lock) can only be changed by root@pam itself; not on older PVE. */
+    rootPamOnly: usePveFeature('rootPamOnly') !== 'unsupported',
   }
 }

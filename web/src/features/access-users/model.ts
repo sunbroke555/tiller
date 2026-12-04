@@ -3,7 +3,7 @@
 // PVE.dc.UserEdit / UserView / TokenEdit / TokenView, proxmoxlib.js TfaView).
 
 import type { Params } from '@/api/client'
-import type { ApiToken, TfaUser, UserConfig, UserEntry } from '@/api/access-users'
+import type { ApiToken, TfaUser, TokenPolicy, UserConfig, UserEntry } from '@/api/access-users'
 import type { TfaEntry, TfaType } from '@/api/shell'
 
 // ------------------------------------------------------------- user ids
@@ -108,6 +108,7 @@ export interface UserForm {
   lastname: string
   email: string
   comment: string
+  /** Legacy Yubico key ids, shown read-only (second factors live in the TFA view since PVE 7). */
   keys: string
 }
 
@@ -160,7 +161,6 @@ export function validateUserForm(f: UserForm, create: boolean): Record<string, s
   }
   const mail = emailError(f.email)
   if (mail) errors.email = mail
-  if (f.keys && !/^[0-9a-zA-Z!=,;]*$/.test(f.keys)) errors.keys = '只能包含字母、数字和 ! = , ;'
   return errors
 }
 
@@ -182,7 +182,7 @@ export function createUserParams(f: UserForm): Params {
   }
   if (f.realm === 'pve' && f.password) params.password = f.password
   if (f.groups.length) params.groups = [...f.groups].sort().join(',')
-  for (const k of ['firstname', 'lastname', 'email', 'comment', 'keys'] as const) {
+  for (const k of ['firstname', 'lastname', 'email', 'comment'] as const) {
     const v = f[k].trim()
     if (v) params[k] = v
   }
@@ -201,7 +201,7 @@ export function updateUserParams(before: UserForm, after: UserForm): Params | nu
   const g1 = [...before.groups].sort().join(',')
   const g2 = [...after.groups].sort().join(',')
   if (g1 !== g2) params.groups = g2
-  for (const k of ['firstname', 'lastname', 'email', 'comment', 'keys'] as const) {
+  for (const k of ['firstname', 'lastname', 'email', 'comment'] as const) {
     if (after[k].trim() !== before[k].trim()) params[k] = after[k].trim()
   }
   return Object.keys(params).length ? params : null
@@ -285,38 +285,191 @@ export interface TokenForm {
   privsep: boolean
   expire: string
   comment: string
+  /** Seconds from now, asked instead of a date when no date fits the policy's maximum lifetime. */
+  lifetime?: number
+  /** Regenerate the secret in the same update (offered when that may extend the date). */
+  regenerate: boolean
 }
 
 export function emptyTokenForm(userid: string): TokenForm {
-  return { userid, tokenid: '', privsep: true, expire: '', comment: '' }
+  return { userid, tokenid: '', privsep: true, expire: '', comment: '', regenerate: false }
 }
 
 export function tokenFormFrom(t: TokenRow): TokenForm {
-  return { userid: t.userid, tokenid: t.tokenid, privsep: t.privsep !== 0, expire: expireToDate(t.expire), comment: t.comment ?? '' }
+  return { userid: t.userid, tokenid: t.tokenid, privsep: t.privsep !== 0, expire: expireToDate(t.expire), comment: t.comment ?? '', regenerate: false }
+}
+
+/**
+ * How the token dialog adapts to the datacenter token policy (PVE.dc.TokenEdit
+ * applyPolicyOnCreate / applyPolicyOnEdit / applyExpiryBounds, pve-manager 9.2.31).
+ */
+export interface TokenRules {
+  /** The date may not be left empty ("never"). */
+  expiryRequired: boolean
+  /** Latest selectable day ("YYYY-MM-DD"). */
+  maxDate?: string
+  /** Create: the date pre-filled (the maximum lifetime). */
+  prefillDate?: string
+  /** No midnight fits the maximum lifetime: ask for a lifetime in seconds instead of a date. */
+  useLifetime: boolean
+  /** Lifetime field shown (edit: not when the token has nothing left to shorten). */
+  lifetimeVisible: boolean
+  lifetimeRequired: boolean
+  lifetimeMax?: number
+  /** Edit with extension forbidden: a lifetime never goes past the current date. */
+  expireCap?: number
+  /** Privilege separation locked on. */
+  lockPrivsep: boolean
+  /** Offer "regenerate secret", which allows extending the date. */
+  offerRegenerate: boolean
+}
+
+export const NO_TOKEN_RULES: TokenRules = {
+  expiryRequired: false,
+  useLifetime: false,
+  lifetimeVisible: false,
+  lifetimeRequired: false,
+  lockPrivsep: false,
+  offerRegenerate: false,
+}
+
+export function tokenRules(
+  policy: TokenPolicy,
+  opts: { create: boolean; originalExpire?: number; originalPrivsep?: boolean; regenerate?: boolean; nowMs?: number },
+): TokenRules {
+  const now = opts.nowMs ?? Date.now()
+  const max = policy.maxLifetime
+  let maxDateMs: number | undefined
+  let useLifetime = false
+  if (max !== undefined) {
+    maxDateMs = now + max * 1000
+    // The date field only offers midnights; a sub-day maximum (or one without a
+    // midnight in it, e.g. on a DST day) cannot be picked as a date.
+    const nextMidnight = new Date(now)
+    nextMidnight.setHours(24, 0, 0, 0)
+    useLifetime = max < 86400 || nextMidnight.getTime() > maxDateMs
+  }
+  const required = policy.requireExpiry || maxDateMs !== undefined
+  const day = (ms: number | undefined) => (ms === undefined ? undefined : expireToDate(Math.floor(ms / 1000)))
+
+  if (opts.create) {
+    return {
+      expiryRequired: !useLifetime && required,
+      maxDate: useLifetime ? undefined : day(maxDateMs),
+      prefillDate: useLifetime ? undefined : day(maxDateMs),
+      useLifetime,
+      lifetimeVisible: useLifetime,
+      lifetimeRequired: useLifetime,
+      lifetimeMax: useLifetime ? max : undefined,
+      lockPrivsep: policy.requirePrivsep,
+      offerRegenerate: false,
+    }
+  }
+
+  const original = opts.originalExpire || 0
+  const noExtensionAtAll = policy.disallowExtension && original > 0
+  const offerRegenerate = noExtensionAtAll && policy.allowExtensionOnRegenerate
+  const noExtension = noExtensionAtAll && !(offerRegenerate && opts.regenerate)
+  // Privilege separation cannot be disabled again; enabling it stays possible.
+  const lockPrivsep = policy.requirePrivsep && opts.originalPrivsep !== false
+
+  if (useLifetime) {
+    let lifetimeMax = max!
+    if (noExtension) lifetimeMax = Math.min(lifetimeMax, original - Math.floor(now / 1000))
+    const usable = lifetimeMax >= 1
+    return {
+      expiryRequired: false,
+      useLifetime,
+      lifetimeVisible: usable,
+      lifetimeRequired: false,
+      lifetimeMax: usable ? lifetimeMax : undefined,
+      expireCap: noExtension ? original : undefined,
+      lockPrivsep,
+      offerRegenerate,
+    }
+  }
+
+  // Bound by the maximum lifetime only if the current date conforms, so tokens
+  // that predate the policy stay editable; without extension, by the current date.
+  const current = original ? original * 1000 : undefined
+  let bound = maxDateMs !== undefined && (current === undefined || current <= maxDateMs) ? maxDateMs : undefined
+  if (noExtension && (bound === undefined || current! < bound)) bound = current
+  return {
+    expiryRequired: !!original && (required || noExtension),
+    maxDate: day(bound),
+    useLifetime,
+    lifetimeVisible: false,
+    lifetimeRequired: false,
+    lockPrivsep,
+    offerRegenerate,
+  }
+}
+
+/** Problems of the expiry inputs under the policy rules. */
+export function tokenExpiryErrors(f: TokenForm, rules: TokenRules): { expire?: string; lifetime?: string } {
+  const e: { expire?: string; lifetime?: string } = {}
+  if (rules.useLifetime) {
+    if (rules.lifetimeVisible) {
+      if (f.lifetime === undefined) {
+        if (rules.lifetimeRequired) e.lifetime = '令牌策略要求设置有效期'
+      } else if (!Number.isInteger(f.lifetime) || f.lifetime < 1) e.lifetime = '至少 1 秒'
+      else if (rules.lifetimeMax !== undefined && f.lifetime > rules.lifetimeMax) e.lifetime = `最多 ${rules.lifetimeMax} 秒`
+    }
+    return e
+  }
+  if (!f.expire) {
+    if (rules.expiryRequired) e.expire = '令牌策略要求设置过期时间'
+  } else if (rules.maxDate && f.expire > rules.maxDate) e.expire = `不能晚于 ${rules.maxDate}`
+  return e
+}
+
+/** Expiry of a lifetime entered now, capped where extending is forbidden. */
+function lifetimeExpire(lifetime: number, rules: TokenRules | undefined, nowMs: number): number {
+  const expire = Math.floor(nowMs / 1000) + lifetime
+  return rules?.expireCap ? Math.min(expire, rules.expireCap) : expire
 }
 
 /** POST …/token/{tokenid}: the official form always sends privsep and expire (empty date = 0, never). */
-export function createTokenParams(f: TokenForm): Params {
-  const params: Params = { privsep: f.privsep ? 1 : 0, expire: dateToExpire(f.expire) }
+export function createTokenParams(f: TokenForm, rules?: TokenRules, nowMs = Date.now()): Params {
+  const privsep = f.privsep || !!rules?.lockPrivsep
+  const expire = rules?.useLifetime ? (f.lifetime ? lifetimeExpire(f.lifetime, rules, nowMs) : 0) : dateToExpire(f.expire)
+  const params: Params = { privsep: privsep ? 1 : 0, expire }
   if (f.comment.trim()) params.comment = f.comment.trim()
   return params
 }
 
-/** PUT …/token/{tokenid}: changed fields only; a cleared comment goes to `delete`. */
-export function updateTokenParams(before: TokenForm, after: TokenForm): Params | null {
+/**
+ * PUT …/token/{tokenid}: changed fields only; a cleared comment goes to `delete`.
+ * An unchanged day is not resent, so the stored expiration keeps its exact time
+ * (the official form shortened it to the start of the day before 9.2.31).
+ */
+export function updateTokenParams(before: TokenForm, after: TokenForm, rules?: TokenRules, nowMs = Date.now()): Params | null {
   const params: Params = {}
   if (after.privsep !== before.privsep) params.privsep = after.privsep ? 1 : 0
-  if (after.expire !== before.expire) params.expire = dateToExpire(after.expire)
+  if (rules?.useLifetime) {
+    if (rules.lifetimeVisible && after.lifetime) params.expire = lifetimeExpire(after.lifetime, rules, nowMs)
+  } else if (after.expire !== before.expire) params.expire = dateToExpire(after.expire)
   const c = after.comment.trim()
   if (c !== before.comment.trim()) {
     if (c) params.comment = c
     else params.delete = 'comment'
   }
+  if (after.regenerate && rules?.offerRegenerate) params.regenerate = 1
   return Object.keys(params).length ? params : null
 }
 
+/**
+ * libpve-access-control 9.2.4: only root@pam itself (not its API tokens) may
+ * modify root@pam, unlock its TFA or manage its tokens. `enforced` is false on
+ * older PVE.
+ */
+export function rootPamBlocked(target: string, self: string | undefined, enforced: boolean): boolean {
+  return enforced && target === 'root@pam' && self !== 'root@pam'
+}
+
 /** Token CRUD: your own tokens, or anyone's with User.Modify (TokenView.hasTokenCRUDPermissions). */
-export function canManageTokensOf(userid: string, self: string | undefined, userModify: boolean): boolean {
+export function canManageTokensOf(userid: string, self: string | undefined, userModify: boolean, rootPamOnly = false): boolean {
+  if (rootPamBlocked(userid, self, rootPamOnly)) return false
   return userModify || userid === self
 }
 

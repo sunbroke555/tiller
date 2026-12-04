@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 
 import { AddMembersDialog, GroupEditDialog, setMembership } from './GroupDialogs'
-import { fullName } from './model'
+import { fullName, rootPamBlocked } from './model'
 import { groupsPath, userPath } from './paths'
 import { ListHeader, UserAvatar, UserName } from './ui'
 import { useAccess } from './useAccess'
@@ -22,7 +22,7 @@ export function GroupDetail() {
   const groupid = useParams().groupid ?? ''
   const group = useGroup(groupid)
   const users = useUsers()
-  const { groupAllocate, userModify } = useAccess()
+  const { groupAllocate, userModify, self, rootPamOnly } = useAccess()
   const navigate = useNavigate()
   const [editing, setEditing] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -49,7 +49,7 @@ export function GroupDetail() {
   }
 
   const members = [...(group.data?.members ?? [])].sort()
-  const candidates = (users.data ?? []).map((u) => u.userid).filter((u) => !members.includes(u)).sort()
+  const candidates = (users.data ?? []).map((u) => u.userid).filter((u) => !members.includes(u) && !rootPamBlocked(u, self, rootPamOnly)).sort()
   const byId = new Map((users.data ?? []).map((u) => [u.userid, u]))
 
   return (
@@ -112,7 +112,7 @@ export function GroupDetail() {
                     </div>
                     <ChevronRight className="size-4 shrink-0 text-faint lg:hidden" aria-hidden />
                   </Link>
-                  {userModify && (
+                  {userModify && !rootPamBlocked(m, self, rootPamOnly) && (
                     <Button variant="ghost" size="icon" aria-label={`把 ${m} 移出组`} title="移出组" className="shrink-0 text-muted-foreground hover:text-destructive pointer-coarse:size-11" onClick={() => setKicking(m)}>
                       <UserMinus />
                     </Button>

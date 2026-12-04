@@ -10,7 +10,21 @@ import { NumberInput } from './NumberInput'
 export const VMID_MIN = 100
 export const VMID_MAX = 999_999_999
 
-export type VmidValidity = 'checking' | 'free' | 'taken' | 'invalid' | 'unknown'
+/**
+ * The error of GET /cluster/nextid?vmid=: known messages in Chinese, others
+ * (for example new next-id rules) as PVE returns them.
+ */
+export function vmidErrorText(vmid: number, error: string): string {
+  if (/already (in use|exists)/i.test(error)) return `ID ${vmid} 已被使用`
+  const lower = /below the lower boundary (\d+)/i.exec(error)
+  if (lower && !/not below/i.test(error)) return `ID ${vmid} 低于数据中心限定的范围（下限 ${lower[1]}）`
+  const upper = /not below the upper boundary (\d+)/i.exec(error)
+  if (upper) return `ID ${vmid} 超出数据中心限定的范围（上限 ${upper[1]}，不含）`
+  if (/was used before/i.test(error)) return `ID ${vmid} 以前用过，数据中心不允许重复使用`
+  return error
+}
+
+export type VmidValidity ='checking' | 'free' | 'taken' | 'invalid' | 'unknown'
 
 export interface VmidInputProps {
   value: number | undefined
@@ -71,7 +85,7 @@ export function VmidInput({ value, onChange, autoFill = true, onValidityChange, 
       checkVmidFree(value, ac.signal)
         .then((err) => {
           setValidity(err ? 'taken' : 'free')
-          setMessage(err ? `ID ${value} 已被使用` : null)
+          setMessage(err ? vmidErrorText(value, err) : null)
         })
         .catch((e: unknown) => {
           if (ac.signal.aborted) return

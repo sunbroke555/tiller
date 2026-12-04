@@ -68,6 +68,8 @@ export const PVE_FEATURES = {
   nvmeof: { pkg: 'pve-manager', min: '9.2.38' },
   /** GET /cluster/config/join: pve-version. */
   clusterJoinVersion: { pkg: 'pve-manager', min: '9.2.39' },
+  /** Only root@pam may modify root@pam, its tokens and its TFA lock (libpve-access-control 9.2.4). */
+  rootPamOnly: { pkg: 'libpve-access-control', min: '9.2.4' },
 } as const satisfies Record<string, { pkg: string; min: string }>
 
 export type PveFeature = keyof typeof PVE_FEATURES
