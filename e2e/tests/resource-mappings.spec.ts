@@ -53,6 +53,12 @@ test.describe('resource mappings on the lab', { tag: '@lab' }, () => {
     test.setTimeout(120_000)
     const id = `${PREFIX}pci`
     const get = () => pve.get<Mapping>(`/cluster/mapping/pci/${id}`)
+    type Pci = { id: string; vendor: string; device: string; subsystem_vendor?: string; subsystem_device?: string; iommugroup: number }
+    const devices = await pve.get<Pci[]>(`/nodes/${pve.node}/hardware/pci`, { 'pci-class-blacklist': '' })
+    const choices = devices.filter((d) => d.id.endsWith('.0') && d.subsystem_vendor && d.subsystem_device)
+    test.skip(choices.length < 2, `${pve.node} needs two PCI devices with subsystem IDs to exercise editing a mapping`)
+    const [first, second] = choices as [Pci, Pci]
+    const label = (d: Pci) => new RegExp('^' + d.id.replace('.', '\\.') + ' ')
     await page.goto('/datacenter/mappings')
     await expect(page).toHaveURL(/\/datacenter\/mappings\/pci$/)
     await page.getByRole('button', { name: '添加 PCI 映射' }).first().click()
@@ -60,25 +66,25 @@ test.describe('resource mappings on the lab', { tag: '@lab' }, () => {
     const dialog = page.getByRole('dialog', { name: '添加 PCI 映射' })
     await dialog.getByLabel('名称').fill(id)
     // The nested lab has no IOMMU: the picker says so.
-    await expect(dialog.getByText('没有检测到 IOMMU')).toBeVisible()
-    await dialog.getByRole('checkbox', { name: /^0000:00:12\.0 / }).click()
+    await expect(dialog.getByText(/没有检测到 IOMMU/)).toHaveCount(devices.every((d) => d.iommugroup === -1) ? 1 : 0)
+    await dialog.getByRole('checkbox', { name: label(first) }).click()
     await dialog.getByLabel('说明').fill('e2e 网卡')
     await dialog.getByRole('button', { name: '添加', exact: true }).click()
     await expect(dialog).toBeHidden()
 
     const m = await get()
-    expect(m.map).toEqual([`node=${pve.node},path=0000:00:12.0,id=1af4:1000,subsystem-id=1af4:0001`])
+    expect(m.map).toEqual([`node=${pve.node},path=${first.id},id=${first.vendor.slice(2)}:${first.device.slice(2)},subsystem-id=${first.subsystem_vendor!.slice(2)}:${first.subsystem_device!.slice(2)}${first.iommugroup >= 0 ? `,iommugroup=${first.iommugroup}` : ''}`])
     // PVE 9.2 returns mapping descriptions undecoded (UTF-8 bytes as Latin-1); the UI repairs them.
     expect(Buffer.from(m.description ?? '', 'latin1').toString('utf8')).toBe('e2e 网卡')
     await expect(card(page, id)).toContainText('e2e 网卡')
-    await expect(card(page, id)).toContainText('0000:00:12.0')
+    await expect(card(page, id)).toContainText(first.id)
     await expect(card(page, id)).toContainText('与主机一致')
 
     // Add a second device on the node.
     await menu(page, `${id} · ${pve.node}`, '编辑此节点')
     const nodeDialog = page.getByRole('dialog', { name: `${id} · ${pve.node}` })
-    await expect(nodeDialog.getByRole('checkbox', { name: /^0000:00:12\.0 / })).toBeChecked()
-    await nodeDialog.getByRole('checkbox', { name: /^0000:01:01\.0 / }).click()
+    await expect(nodeDialog.getByRole('checkbox', { name: label(first) })).toBeChecked()
+    await nodeDialog.getByRole('checkbox', { name: label(second) }).click()
     await expect(nodeDialog.getByText('选择多个设备时')).toBeVisible()
     await nodeDialog.getByRole('button', { name: '保存' }).click()
     await expect(nodeDialog).toBeHidden()
@@ -86,7 +92,7 @@ test.describe('resource mappings on the lab', { tag: '@lab' }, () => {
     await expect(card(page, id).locator('[data-entry]')).toHaveCount(2)
 
     // Remove just that device.
-    await menu(page, `${id} · ${pve.node}`, '移除 0000:01:01.0')
+    await menu(page, `${id} · ${pve.node}`, `移除 ${second.id}`)
     await page.getByRole('alertdialog').getByRole('button', { name: '删除' }).click()
     await expect.poll(async () => (await get()).map).toEqual(m.map)
 
@@ -110,18 +116,22 @@ test.describe('resource mappings on the lab', { tag: '@lab' }, () => {
 
   test('USB mapping by port', async ({ page, pve }) => {
     const id = `${PREFIX}usb`
+    const devices = await pve.get<{ product?: string; busnum: number; usbpath?: string; vendid: string; prodid: string; class: number }[]>(`/nodes/${pve.node}/hardware/usb`)
+    const device = devices.find((d) => d.class !== 9 && d.product && d.usbpath)
+    test.skip(!device, `${pve.node} has no non-hub USB peripheral with a reported port`)
+    const port = `${device!.busnum}-${device!.usbpath}`
     await page.goto('/datacenter/mappings/usb')
     await page.getByRole('button', { name: '添加 USB 映射' }).first().click()
     const dialog = page.getByRole('dialog', { name: '添加 USB 映射' })
     await dialog.getByLabel('名称').fill(id)
     await dialog.getByRole('radio', { name: '按 USB 端口' }).click()
     // The QEMU tablet of the lab VM (hubs are hidden).
-    await dialog.getByRole('button', { name: /QEMU USB Tablet/ }).click()
-    await expect(dialog.getByLabel('USB 端口')).toHaveValue('1-1')
+    await dialog.getByRole('button', { name: new RegExp(device!.product!) }).click()
+    await expect(dialog.getByLabel('USB 端口')).toHaveValue(port)
     await dialog.getByRole('button', { name: '添加', exact: true }).click()
     await expect(dialog).toBeHidden()
-    expect((await pve.get<Mapping>(`/cluster/mapping/usb/${id}`)).map).toEqual([`node=${pve.node},path=1-1,id=0627:0001`])
-    await expect(card(page, id)).toContainText('端口 1-1')
+    expect((await pve.get<Mapping>(`/cluster/mapping/usb/${id}`)).map).toEqual([`node=${pve.node},path=${port},id=${device!.vendid}:${device!.prodid}`])
+    await expect(card(page, id)).toContainText(`端口 ${port}`)
     await expect(card(page, id)).toContainText('与主机一致')
   })
 

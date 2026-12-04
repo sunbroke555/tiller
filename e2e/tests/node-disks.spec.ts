@@ -6,24 +6,18 @@ import { expect, mockRootPamInstance, rootPamLab, test, type PveApi, type RootPa
 // directory / ZFS storages on unused disks.
 //
 // Lab writes (@lab, desktop) only touch node pvelab-c3 of the 3-node lab
-// cluster and only its two blank 16 GiB test disks /dev/sdc and /dev/sdd
-// (never sda, the OS disk, nor sdb, a Ceph OSD; the replication area uses
-// the blank disks of c1 / c2). Before anything is written, assertTargets
-// checks that both are exactly those disks and completely unused, and
-// refuses otherwise. Storages are named e2e-disks-*; beforeAll / afterAll
-// destroy leftovers with cleanup and wipe sdc / sdd so they are blank again.
+// cluster. Resolve the two allowlisted QEMU serials to their current paths
+// before cleanup. assertTargets checks disk size and all users of each disk.
+// The replication tests use c1 / c2. Temporary storages are named e2e-disks-*.
 // PVE lets only root@pam itself wipe a disk (not an API token, not even
 // root@pam's, which the e2e server uses): the wipes and the wipe test go
 // through a root@pam password instance (rootPamLab).
 // Phone checks use mocks.
 
 const NODE = 'pvelab-c3'
-/** The test disks: device and QEMU serial (identifies the virtual disk). */
-const TARGETS = [
-  { dev: '/dev/sdc', serial: 'drive-scsi2' },
-  { dev: '/dev/sdd', serial: 'drive-scsi3' },
-] as const
-const [DISK_A, DISK_B] = [TARGETS[0].dev, TARGETS[1].dev]
+let targets: { dev: string; serial: string }[] = []
+let DISK_A: string
+let DISK_B: string
 const SIZE_16G = 16 * 1024 ** 3
 const PREFIX = 'e2e-disks-'
 
@@ -64,7 +58,7 @@ interface Vdev {
 const vdevNames = (v: Vdev): string[] => [v.name ?? '', ...(v.children ?? []).flatMap(vdevNames)]
 
 /**
- * Refuse to write unless sdc / sdd on c3 are the lab's 16 GiB test disks
+ * Refuse to write unless the selected disks on c3 are the lab's 16 GiB test disks
  * (size and QEMU serial) and completely unused: no `used` value, not
  * mounted, no partitions, no Ceph OSD, not a physical volume of any LVM
  * volume group and not in any ZFS pool. A GPT label without partitions is
@@ -78,7 +72,7 @@ async function assertTargets(pve: PveApi) {
   for (const z of await pve.get<{ name: string }[]>(`/nodes/${NODE}/disks/zfs`)) {
     pools.push({ pool: z.name, names: vdevNames(await pve.get<Vdev>(`/nodes/${NODE}/disks/zfs/${z.name}`)) })
   }
-  for (const { dev, serial } of TARGETS) {
+  for (const { dev, serial } of targets) {
     const refuse = (why: string): never => {
       throw new Error(`拒绝写入 ${NODE}:${dev}：${why}`)
     }
@@ -101,7 +95,7 @@ async function assertTargets(pve: PveApi) {
 }
 
 /**
- * Destroy e2e-disks-* storages (with cleanup), then wipe sdc / sdd, but only
+ * Destroy e2e-disks-* storages (with cleanup), then wipe the allowlisted disks, but only
  * after assertTargets passed: a disk that is in use is never wiped.
  */
 async function resetDisks(pve: PveApi) {
@@ -125,7 +119,7 @@ async function resetDisks(pve: PveApi) {
     if (s.storage.startsWith(PREFIX)) await pve.del(`/storage/${s.storage}`)
   }
   await assertTargets(pve)
-  for (const { dev } of TARGETS) await pve.run('PUT', `${base}/wipedisk`, { disk: dev })
+  for (const { dev } of targets) await pve.run('PUT', `${base}/wipedisk`, { disk: dev })
 }
 
 async function waitDisk(pve: PveApi, devpath: string, match: (d: Disk | undefined) => boolean) {
@@ -155,6 +149,17 @@ test.describe('node disks (lab)', { tag: '@lab' }, () => {
 
   test.beforeAll(async ({ pve }) => {
     test.skip(!(await hasNode(pve)), `实验集群里没有 ${NODE}（需要 lab-cluster.env）`)
+    const serials = (process.env.PVE_LAB_DISK_SERIALS ?? '').split(',').filter(Boolean)
+    expect(serials).toHaveLength(2)
+    expect(new Set(serials).size).toBe(2)
+    const inventory = await disks(pve)
+    targets = serials.map((serial) => {
+      const matches = inventory.filter((d) => d.serial === serial && !d.parent && d.size === SIZE_16G)
+      expect(matches, `16 GiB disk with serial ${serial}`).toHaveLength(1)
+      return { serial, dev: matches[0]!.devpath }
+    })
+    DISK_A = targets[0]!.dev
+    DISK_B = targets[1]!.dev
     root = await rootPamLab()
     await resetDisks(root.pve)
   })
@@ -176,7 +181,7 @@ test.describe('node disks (lab)', { tag: '@lab' }, () => {
 
     await diskRow(page, DISK_A).click()
     const dialog = page.getByRole('dialog', { name: DISK_A })
-    await expect(dialog.getByRole('group', { name: '序列号' })).toContainText(TARGETS[0].serial)
+    await expect(dialog.getByRole('group', { name: '序列号' })).toContainText(targets[0].serial)
     // QEMU disks report SMART as text.
     await expect(dialog.getByRole('region', { name: 'S.M.A.R.T. 值' })).toContainText('Temperature')
     await expect(dialog.getByRole('group', { name: 'GPT' })).toContainText('否')
@@ -236,7 +241,7 @@ test.describe('node disks (lab)', { tag: '@lab' }, () => {
     const vdevs = detail.getByRole('list', { name: 'vdev' })
     await expect(vdevs).toContainText('mirror-0')
     await expect(vdevs.getByRole('listitem')).toHaveCount(4)
-    await expect(vdevs).toContainText(TARGETS[0].serial)
+    await expect(vdevs).toContainText(targets[0].serial)
     await expect(detail.getByRole('group', { name: '健康' })).toContainText('ONLINE')
     await expect(detail.getByRole('group', { name: '错误', exact: true })).toContainText('No known data errors')
     await page.keyboard.press('Escape')

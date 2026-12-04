@@ -57,10 +57,14 @@ rt --no-sync -- bash -ec '~/.local/bin/pvelab down'
 1. `media` 校验 ISO，为每台节点生成含各自地址和 SSH 公钥的自动安装介质。
 2. `~/.local/bin/pvelab install` 创建稀疏磁盘并启动安装。每个节点只把系统安装到 `sda`。
 3. `upgrade-node N` 切到 no-subscription；只有候选 pve-manager 正好为 9.3.1 时才升级。
-4. `cluster-setup` 建集群、加入另外两个节点、创建账号和固定夹具并记录证书指纹。`seed-media` 校验并安装 Alpine ISO。
+4. `cluster-setup` 建集群、加入另外两个节点、创建账号和固定夹具并记录证书指纹。`seed-media` 校验并安装 Alpine ISO，再执行 `~/pvelab-build/seed-e2e`（仓库中的源文件为 `scripts/lab/seed-e2e`）。
 5. `down`、`up` 重启到更新后的内核，再保存三份 `pveversion -v`。按需要执行 `down` 停机。
 
-本次未部署 Ceph 守护进程或 ZFS 复制池。三台节点的第二、三块盘均保留为空白盘。旧实验环境基于四块盘的磁盘测试会检查序列号和设备状态；本集群的 c3 只有三块盘。
+c1 的 QEMU 命令在管理网卡之后添加 `qemu-xhci` 和 `usb-tablet`，供 USB 映射测试枚举。c3 在管理网卡之后添加两块 virtio 网卡，MAC 为 `52:54:00:99:03:01` 和 `52:54:00:99:03:02`，分别接 QEMU 内独立的 hubport。桥接、bond 和 VLAN 实验使用这两个端口。它们没有接到宿主机或局域网。维护启动器时保留此设备顺序。
+
+`seed-e2e` 按 MAC 把 c3 的两个接口名记录到 `PVE_LAB_BOND_NICS`，并设置 `PVE_LAB_DISK_SERIALS` 为两块 16 GiB 测试盘的 QEMU 序列号。磁盘测试按序列号查设备路径，检查磁盘用途后才写入。复制测试在 c1/c2 上使用独立磁盘。集群没有 Ceph 守护进程。
+
+APT 夹具只在 c3 上安装空包 `tiller-lab-fixture` 版本 1。`/var/lib/tiller-lab-apt` 提供版本 2 和变更日志，`tiller-lab.list` 启用本地源；另外创建已禁用的 enterprise 源供切换测试。可重跑 `seed-e2e` 恢复夹具。单独移除 APT 夹具时，在 c3 上卸载该包、移除 `tiller-lab.list` 和 `/var/lib/tiller-lab-apt`，再刷新 APT 索引。
 
 ## 临时 SAN 目标
 

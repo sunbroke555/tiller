@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Run on the QEMU lab host after cluster-setup has written lab-cluster.env.
+set -euo pipefail
+cfg=$HOME/.config/pve-web/lab-cluster.env
+# shellcheck disable=SC1090
+source "$cfg"
+IFS=, read -ra nodes <<<"$PVE_LAB_NODES"
+IFS=, read -ra ips <<<"$PVE_LAB_NODE_IPS"
+host=''
+for i in "${!nodes[@]}"; do
+  if [[ ${nodes[i]} == pvelab-c3 ]]; then host=${ips[i]}; fi
+done
+[[ -n $host && $host != 192.168.0.5 && $host != 192.168.0.6 ]]
+nics=$(ssh "root@$host" bash -se <<'NICS'
+set -eu
+test "$(hostname -s)" = pvelab-c3
+for mac in 52:54:00:99:03:01 52:54:00:99:03:02; do
+  address=$(grep -ilx "$mac" /sys/class/net/*/address)
+  basename "$(dirname "$address")"
+done
+NICS
+)
+mapfile -t ports <<<"$nics"
+[[ ${#ports[@]} == 2 && ${ports[0]} != "${ports[1]}" ]]
+# These serials belong to the two 16 GiB images created by pvelab.
+# Replace only our fixture settings. Preserve credentials and file mode.
+sed -i '/^PVE_LAB_DISK_SERIALS=/d; /^PVE_LAB_BOND_NICS=/d' "$cfg"
+printf 'PVE_LAB_DISK_SERIALS=drive-scsi1,drive-scsi2\nPVE_LAB_BOND_NICS=%s,%s\n' "${ports[@]}" >>"$cfg"
+ssh "root@$host" bash -se <<'NODE'
+set -eu
+test "$(hostname -s)" = pvelab-c3
+repo=/var/lib/tiller-lab-apt
+mkdir -p "$repo"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/pkg/DEBIAN"
+for v in 1 2; do
+  cat >"$work/pkg/DEBIAN/control" <<PKG
+Package: tiller-lab-fixture
+Version: $v
+Architecture: all
+Maintainer: Lab <root@lab.invalid>
+Description: Empty package for testing the pending updates view
+PKG
+  dpkg-deb --build "$work/pkg" "$work/fixture.deb" >/dev/null
+  if [[ $v == 1 ]]; then dpkg -i "$work/fixture.deb" >/dev/null; else cp "$work/fixture.deb" "$repo/fixture.deb"; fi
+done
+cd "$repo"
+{ dpkg-deb -f fixture.deb; echo 'Filename: ./fixture.deb'; echo "Size: $(stat -c %s fixture.deb)"; echo "SHA256: $(sha256sum fixture.deb | cut -d' ' -f1)"; echo; } >Packages
+changes=t/tiller-lab-fixture/tiller-lab-fixture_2
+mkdir -p "$changes"
+cat >"$changes/changelog" <<'LOG'
+tiller-lab-fixture (2) stable; urgency=low
+
+  * Exercise the package changelog on the nested test node.
+
+ -- Lab <root@lab.invalid>  Thu, 03 Dec 2026 12:00:00 +0000
+LOG
+{
+  echo 'Origin: TillerLab'
+  echo 'Label: TillerLab'
+  echo 'Changelogs: copy:/var/lib/tiller-lab-apt/@CHANGEPATH@/changelog'
+  echo "Date: $(date -Ru)"
+  echo 'SHA256:'
+  echo " $(sha256sum Packages | cut -d' ' -f1) $(stat -c %s Packages) Packages"
+} >Release
+enterprise=/etc/apt/sources.list.d/pve-enterprise.sources
+if [[ ! -e $enterprise ]]; then
+  cat >"$enterprise" <<'REPO'
+Types: deb
+URIs: https://enterprise.proxmox.com/debian/pve
+Suites: trixie
+Components: pve-enterprise
+Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
+Enabled: false
+REPO
+fi
+echo "deb [trusted=yes] file:$repo ./" >/etc/apt/sources.list.d/tiller-lab.list
+pvesh create /nodes/pvelab-c3/apt/update >/dev/null
+apt-get changelog -qq tiller-lab-fixture | grep -F 'tiller-lab-fixture (2)' >/dev/null
+NODE

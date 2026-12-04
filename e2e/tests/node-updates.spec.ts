@@ -25,7 +25,7 @@ interface RepoState {
 
 interface ReposAnswer {
   digest: string
-  files: { path: string; digest: number[]; repositories: { Enabled: number | boolean; Components?: string[] }[] }[]
+  files: { path: string; digest: number[]; repositories: { Enabled: number | boolean; Components?: string[]; URIs: string[] }[] }[]
   'standard-repos': { handle: string; status?: number }[]
 }
 
@@ -108,34 +108,41 @@ test.describe('node updates (lab cluster)', { tag: '@lab' }, () => {
       await restoreRepos(pve, LAB_NODE, before)
       expect(await fileDigests(pve, LAB_NODE)).toEqual(digests)
     })
-    const noSub = before.find((r) => r.path.endsWith('/proxmox.sources'))
-    test.skip(!noSub?.enabled || (await standardStatus(pve, LAB_NODE, 'enterprise')) !== 0, '软件源不是预期的实验集群配置')
+    const data = await pve.get<ReposAnswer>(`/nodes/${LAB_NODE}/apt/repositories`)
+    const locate = (component: string) => data.files.flatMap((file) =>
+      file.repositories.filter((r) => r.Components?.includes(component)).map((r) => ({ ...r, path: file.path }))).at(0)
+    const noSub = locate('pve-no-subscription')
+    const enterprise = locate('pve-enterprise')
+    expect(noSub?.Enabled).toBeTruthy()
+    expect(enterprise).toBeDefined()
+    expect(await standardStatus(pve, LAB_NODE, 'enterprise')).toBe(0)
 
     await page.goto(`/node/${LAB_NODE}/updates?view=repositories`)
     const tab = panel(page)
     const status = tab.getByRole('region', { name: '软件源状态' })
     await expect(status).toContainText('可以获取 Proxmox VE 的更新')
     await expect(status).toContainText('不建议在生产环境使用 no-subscription 软件源！')
-    await expect(status).toContainText('不建议在生产环境使用 Ceph no-subscription/main 软件源！')
-    await expect(status.getByTestId('repo-state')).toHaveText('2 条警告')
-    const file = tab.getByRole('region', { name: '文件 /etc/apt/sources.list.d/proxmox.sources' })
+    const warnings = await status.getByTestId('repo-state').innerText()
+    const count = Number.parseInt(warnings)
+    expect(count).toBeGreaterThan(0)
+    const file = tab.getByRole('region', { name: `文件 ${noSub!.path}` })
     await expect(file).toContainText('pve-no-subscription')
     await expect(file).toContainText('no-subscription 软件源不适合生产环境')
-    await expect(tab.getByRole('region', { name: '文件 /etc/apt/sources.list.d/pve-enterprise.sources' })).toContainText('已禁用')
+    await expect(tab.getByRole('region', { name: `文件 ${enterprise!.path}` })).toContainText('已禁用')
 
-    await expect(tab.getByRole('switch', { name: '启用 http://download.proxmox.com/debian/pve pve-no-subscription' })).toBeChecked()
+    await expect(tab.getByRole('switch', { name: `启用 ${noSub!.URIs[0]} pve-no-subscription` })).toBeChecked()
 
     // Enable the enterprise repository from its switch: "no subscription" warning; then off again.
-    const entSwitch = tab.getByRole('switch', { name: '启用 https://enterprise.proxmox.com/debian/pve pve-enterprise' })
+    const entSwitch = tab.getByRole('switch', { name: `启用 ${enterprise!.URIs[0]} pve-enterprise` })
     await expect(entSwitch).not.toBeChecked()
     await entSwitch.click()
     await expect(entSwitch).toBeChecked()
     await expect(status).toContainText('已启用 enterprise 软件源，但没有有效订阅！')
-    await expect(status.getByTestId('repo-state')).toHaveText('3 条警告')
+    await expect(status.getByTestId('repo-state')).toHaveText(`${count + 1} 条警告`)
     expect(await standardStatus(pve, LAB_NODE, 'enterprise')).toBe(1)
     await entSwitch.click()
     await expect(entSwitch).not.toBeChecked()
-    await expect(status.getByTestId('repo-state')).toHaveText('2 条警告')
+    await expect(status.getByTestId('repo-state')).toHaveText(warnings)
     expect(await fileDigests(pve, LAB_NODE)).toEqual(digests)
 
     // Add "Enterprise": already configured but disabled, so it gets enabled.
@@ -158,8 +165,8 @@ test.describe('node updates (lab cluster)', { tag: '@lab' }, () => {
     expect(await fileDigests(pve, LAB_NODE)).toEqual(digests)
   })
 
-  test('upgrade opens the pveupgrade shell (left without installing)', async ({ page }) => {
-    await page.goto(`/node/${LAB_NODE}/updates`)
+  test('upgrade opens the pveupgrade shell (left without installing)', async ({ rootPam, page }) => {
+    await page.goto(rootPam.path(`/node/${LAB_NODE}/updates`))
     const termproxy = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/nodes/${LAB_NODE}/termproxy`))
     await panel(page).getByRole('button', { name: '升级' }).click()
     await expect(page).toHaveURL(new RegExp(`/console/${LAB_NODE}/shell\\?cmd=upgrade`))

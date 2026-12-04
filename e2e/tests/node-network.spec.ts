@@ -7,19 +7,21 @@ import { mockNetwork } from './node-network.mock'
 // apply and revert.
 //
 // Lab writes (@lab, desktop) happen on the 3-node lab cluster's pvelab-c3
-// only, on its spare link-down NICs ens19 / ens20, with objects named
-// vmbr9x / bond9 / <dev>.9xx. vmbr0, ens18 and the management address are
+// only, on its two allowlisted spare NICs, with objects named
+// vmbr9x / bond9 / <dev>.9xx. vmbr0, its ports and the management address are
 // never touched. Every test reverts pending changes and removes (and
 // un-applies) its objects afterwards. Phone checks are read-only with a
 // mocked interface list.
 
 const LAB_NODE = 'pvelab-c3'
 const NET = `/nodes/${LAB_NODE}/network`
-const OURS = /^(vmbr9\d|bond9|(ens19|ens20|bond9)\.9\d\d)$/
+const [nicA, nicB] = (process.env.PVE_LAB_BOND_NICS ?? '').split(',')
+const OURS = /^(vmbr9\d|bond9|bond9\.9\d\d)$/
 
 interface Iface {
   iface: string
   type: string
+  altnames?: string[]
   active?: number
   autostart?: number
   cidr?: string
@@ -71,6 +73,8 @@ test.describe('node network on the lab cluster', { tag: '@lab' }, () => {
   test.beforeEach(async ({ pve }) => {
     const nodes = await pve.get<{ node: string; status: string }[]>('/nodes')
     test.skip(!nodes.some((n) => n.node === LAB_NODE && n.status === 'online'), `实验集群里没有在线的 ${LAB_NODE}`)
+    const ports = (await pve.get<Iface>(`${NET}/vmbr0`)).bridge_ports!.split(/\s+/)
+    expect(nicA && nicB && nicA !== nicB && !ports.includes(nicA) && !ports.includes(nicB)).toBeTruthy()
     await resetNetwork(pve)
   })
 
@@ -80,19 +84,21 @@ test.describe('node network on the lab cluster', { tag: '@lab' }, () => {
     const p = panel(page)
     // Read: management bridge and the spare NICs with their altnames.
     await expect(p.getByRole('list', { name: '网桥' })).toContainText('vmbr0')
-    await expect(p.getByRole('list', { name: '网桥' })).toContainText('192.168.0.248/24')
-    await expect(p.getByRole('list', { name: '物理网卡' })).toContainText('ens19')
-    await expect(p.getByRole('list', { name: '物理网卡' })).toContainText('enp0s19')
+    const management = await pve.get<Iface>(`${NET}/vmbr0`)
+    await expect(p.getByRole('list', { name: '网桥' })).toContainText(management.cidr!)
+    await expect(p.getByRole('list', { name: '物理网卡' })).toContainText(nicA!)
+    const spare = (await pve.get<Iface[]>(NET)).find((i) => i.iface === nicA)!
+    for (const alias of spare.altnames ?? []) await expect(p.getByRole('list', { name: '物理网卡' })).toContainText(alias)
     await expect(pendingRegion(page)).toHaveCount(0)
 
-    // Create vmbr91 on ens19 (the name is pre-filled with the next free vmbrN).
+    // Create vmbr91 on the first spare NIC (the name is pre-filled with the next free vmbrN).
     await createFromMenu(page, 'Linux 网桥')
     const d = dialog(page)
     await expect(d.getByRole('textbox', { name: '名称' })).toHaveValue(/^vmbr\d+$/)
     await d.getByRole('textbox', { name: '名称' }).fill('vmbr91')
-    await d.getByRole('group', { name: '选择网桥端口' }).getByRole('button', { name: 'ens19' }).click()
-    // ens18 is a port of vmbr0: offered but disabled.
-    await expect(d.getByRole('group', { name: '选择网桥端口' }).getByRole('button', { name: /ens18/ })).toBeDisabled()
+    await d.getByRole('group', { name: '选择网桥端口' }).getByRole('button', { name: nicA! }).click()
+    // The management NIC is a port of vmbr0: offered but disabled.
+    await expect(d.getByRole('group', { name: '选择网桥端口' }).getByRole('button', { name: new RegExp(management.bridge_ports!) })).toBeDisabled()
     await d.getByRole('textbox', { name: 'IPv4/CIDR' }).fill('10.91.0.1/40')
     await expect(d.getByText('前缀长度应在 8–32 之间')).toBeVisible()
     await d.getByRole('textbox', { name: 'IPv4/CIDR' }).fill('10.91.0.1/24')
@@ -101,7 +107,7 @@ test.describe('node network on the lab cluster', { tag: '@lab' }, () => {
     await expect(d).toBeHidden()
 
     const created = await pve.get<Iface>(`${NET}/vmbr91`)
-    expect(created).toMatchObject({ type: 'bridge', bridge_ports: 'ens19', cidr: '10.91.0.1/24', autostart: 1 })
+    expect(created).toMatchObject({ type: 'bridge', bridge_ports: nicA!, cidr: '10.91.0.1/24', autostart: 1 })
     expect(created.comments?.trim()).toBe('e2e-node-network')
 
     await expect(pendingRegion(page)).toContainText('vmbr91')
@@ -114,7 +120,7 @@ test.describe('node network on the lab cluster', { tag: '@lab' }, () => {
     await expect(d).toContainText('编辑 Linux 网桥 vmbr91')
     await d.getByRole('switch', { name: 'VLAN 感知' }).click()
     await d.getByRole('button', { name: '高级选项' }).click()
-    // PVE refuses a bridge MTU above its ports' (ens19 has 1500).
+    // PVE refuses a bridge MTU above its ports' (the fixture ports have MTU 1500).
     await d.getByRole('textbox', { name: 'MTU' }).fill('9000')
     await d.getByRole('button', { name: '保存' }).click()
     await expect(d.getByRole('alert').first()).toContainText('mtu 1500 is lower')
@@ -124,7 +130,7 @@ test.describe('node network on the lab cluster', { tag: '@lab' }, () => {
     await d.getByRole('button', { name: '保存' }).click()
     await expect(d).toBeHidden()
     const edited = await pve.get<Iface>(`${NET}/vmbr91`)
-    expect(edited).toMatchObject({ bridge_vlan_aware: 1, bridge_vids: '2-100', cidr: '10.91.0.1/24', bridge_ports: 'ens19' })
+    expect(edited).toMatchObject({ bridge_vlan_aware: 1, bridge_vids: '2-100', cidr: '10.91.0.1/24', bridge_ports: nicA! })
     expect(Number(edited.mtu)).toBe(1400)
     expect(edited.comments ?? '').toBe('')
     await expect(p.getByRole('button', { name: '编辑 vmbr91' })).toContainText('VLAN 感知')
@@ -145,19 +151,20 @@ test.describe('node network on the lab cluster', { tag: '@lab' }, () => {
     await expect.poll(async () => (await pve.get<Iface[]>(NET)).some((i) => i.iface === 'vmbr91')).toBe(false)
 
     // Edit a physical NIC, then revert everything.
-    await p.getByRole('button', { name: '编辑 ens20' }).click()
-    await expect(d).toContainText('编辑 网卡 ens20')
+    await p.getByRole('button', { name: `编辑 ${nicB}` }).click()
+    await expect(d).toContainText(`编辑 网卡 ${nicB}`)
     await expect(d.getByRole('textbox', { name: '名称' })).toHaveCount(0)
-    await expect(d).toContainText('enp0s20')
+    const second = (await pve.get<Iface[]>(NET)).find((i) => i.iface === nicB)!
+    for (const alias of second.altnames ?? []) await expect(d).toContainText(alias)
     await d.getByRole('textbox', { name: '注释' }).fill('e2e-node-network')
     await d.getByRole('button', { name: '保存' }).click()
     await expect(d).toBeHidden()
-    await expect(p.getByRole('button', { name: '编辑 ens20' })).toContainText('待修改')
+    await expect(p.getByRole('button', { name: `编辑 ${nicB}` })).toContainText('待修改')
 
     await pendingRegion(page).getByRole('button', { name: '还原' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: '还原' }).click()
     await expect(pendingRegion(page)).toHaveCount(0)
-    expect((await pve.get<Iface>(`${NET}/ens20`)).comments).toBeUndefined()
+    expect((await pve.get<Iface>(`${NET}/${nicB}`)).comments).toBeUndefined()
   })
 
   test('bond and VLAN with validation, then apply', async ({ page, pve, cleanup }) => {
@@ -168,22 +175,22 @@ test.describe('node network on the lab cluster', { tag: '@lab' }, () => {
     const d = dialog(page)
     await expect(p.getByRole('list', { name: '网桥' })).toContainText('vmbr0')
 
-    // Bond9: active-backup over ens19 + ens20 with ens19 as primary.
+    // Bond9: active-backup over the spare NICs with the first as primary.
     await createFromMenu(page, 'Linux Bond')
     await d.getByRole('textbox', { name: '名称' }).fill('bond9')
     const slaves = d.getByRole('group', { name: '选择成员网卡' })
-    await slaves.getByRole('button', { name: 'ens19' }).click()
-    await slaves.getByRole('button', { name: 'ens20' }).click()
+    await slaves.getByRole('button', { name: nicA! }).click()
+    await slaves.getByRole('button', { name: nicB! }).click()
     await expect(d.getByRole('combobox', { name: '哈希策略' })).toHaveCount(0)
     await pickOption(page, '模式', /active-backup/)
-    await pickOption(page, '主网卡', 'ens19')
+    await pickOption(page, '主网卡', nicA!)
     await d.getByRole('button', { name: '创建', exact: true }).click()
     await expect(d).toBeHidden()
     expect(await pve.get<Iface>(`${NET}/bond9`)).toMatchObject({
       type: 'bond',
-      slaves: 'ens19 ens20',
+      slaves: `${nicA} ${nicB}`,
       bond_mode: 'active-backup',
-      'bond-primary': 'ens19',
+      'bond-primary': nicA!,
     })
 
     // VLAN: a custom name needs parent + id; "<parent>.<id>" derives both.
