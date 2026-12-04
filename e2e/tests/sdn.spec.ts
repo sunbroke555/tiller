@@ -252,7 +252,7 @@ test.describe('SDN (lab cluster)', { tag: '@lab' }, () => {
     const posts: { path: string; body: URLSearchParams }[] = []
     await page.route('**/api2/json/cluster/sdn/{ipams,dns}', (route) => {
       if (route.request().method() !== 'POST') return route.fallback()
-      posts.push({ path: new URL(route.request().url()).pathname, body: new URLSearchParams(route.request().postData() ?? '') })
+      posts.push({ path: new URL(route.request().url()).pathname.split('/api2/json/')[1]!, body: new URLSearchParams(route.request().postData() ?? '') })
       return route.fulfill({ json: { data: null } })
     })
     await page.goto('/datacenter/sdn/options')
@@ -272,8 +272,8 @@ test.describe('SDN (lab cluster)', { tag: '@lab' }, () => {
     await dialog.getByRole('button', { name: '添加', exact: true }).click()
     await expect(dialog).toBeHidden()
     expect(posts.map((p) => [p.path, Object.fromEntries(p.body)])).toEqual([
-      ['/api2/json/cluster/sdn/ipams', { type: 'netbox', ipam: 'e2enb', url: 'https://netbox.example/api', token: 'secret' }],
-      ['/api2/json/cluster/sdn/dns', { type: 'powerdns', dns: 'e2edns', url: 'http://pdns.example:8081/api/v1/servers/localhost', key: 'key', ttl: '300' }],
+      ['cluster/sdn/ipams', { type: 'netbox', ipam: 'e2enb', url: 'https://netbox.example/api', token: 'secret' }],
+      ['cluster/sdn/dns', { type: 'powerdns', dns: 'e2edns', url: 'http://pdns.example:8081/api/v1/servers/localhost', key: 'key', ttl: '300' }],
     ])
   })
 
@@ -402,6 +402,7 @@ test.describe('SDN (lab cluster)', { tag: '@lab' }, () => {
 
 test.describe('SDN on phones', { tag: '@mobile' }, () => {
   test.beforeEach(async ({ page }) => mockSdn(page))
+  test.afterEach(async ({ page }) => page.unrouteAll({ behavior: 'wait' }))
 
   test('概览、Zone 列表与待应用标记、添加表单', async ({ page }) => {
     await page.goto('/datacenter/sdn')

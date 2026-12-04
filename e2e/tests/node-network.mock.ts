@@ -80,7 +80,7 @@ export const MOCK_DIFF = `--- /etc/network/interfaces	2026-10-30 09:12:44.000000
 export async function mockNetwork(page: Page, node: string, opts: { changes?: string } = {}) {
   const path = `/api2/json/nodes/${node}/network`
   await page.route(
-    (url) => url.pathname === path,
+    (url) => url.pathname.endsWith(path),
     (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
       const changes = opts.changes ?? MOCK_DIFF

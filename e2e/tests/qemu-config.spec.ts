@@ -294,7 +294,7 @@ test('PCI: a cluster mapping marked mdev offers its mediated device types (mocke
     }),
   )
   await page.route('**/api2/json/nodes/*/hardware/pci/*/mdev', (route) => {
-    mdevRequests.push(new URL(route.request().url()).pathname)
+    mdevRequests.push(new URL(route.request().url()).pathname.split('/api2/json/')[1]!)
     return route.fulfill({
       json: { data: [{ type: 'nvidia-222', name: 'GRID T4-1Q', available: 16, description: 'num_heads=4, frl_config=60' }] },
     })
@@ -314,7 +314,7 @@ test('PCI: a cluster mapping marked mdev offers its mediated device types (mocke
   await d.getByRole('combobox', { name: 'MDev 类型' }).click()
   await page.getByRole('option', { name: /GRID T4-1Q/ }).click()
   await expect(d.getByRole('combobox', { name: 'MDev 类型' })).toContainText('GRID T4-1Q')
-  expect(mdevRequests).toEqual([`/api2/json/nodes/${pve.node}/hardware/pci/e2e-vgpu/mdev`])
+  expect(mdevRequests).toEqual([`nodes/${pve.node}/hardware/pci/e2e-vgpu/mdev`])
   await d.getByRole('button', { name: '取消' }).click()
   await expect(d).toBeHidden()
 })

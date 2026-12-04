@@ -90,7 +90,7 @@ export async function mockSdn(page: Page) {
   await page.route('**/api2/json/cluster/sdn/**', (route) => {
     const req = route.request()
     if (req.method() !== 'GET') return route.fulfill({ status: 403, json: { data: null, message: 'mock: read-only' } })
-    const path = new URL(req.url()).pathname.replace('/api2/json/cluster/sdn/', '')
+    const path = new URL(req.url()).pathname.split('/api2/json/cluster/sdn/')[1]!
     const data = (() => {
       if (path === 'zones') return SDN_MOCK.zones
       if (path === 'vnets') return SDN_MOCK.vnets

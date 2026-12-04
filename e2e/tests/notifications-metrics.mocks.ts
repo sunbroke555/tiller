@@ -91,7 +91,7 @@ const json = (route: Route, data: unknown, status = 200) =>
 export async function mockNotificationApi(page: Page) {
   await page.route('**/api2/json/cluster/notifications/**', (route) => {
     const req = route.request()
-    const path = new URL(req.url()).pathname.replace('/api2/json/cluster/notifications/', '')
+    const path = new URL(req.url()).pathname.split('/api2/json/cluster/notifications/')[1]!
     const [first, second, third] = path.split('/')
     if (req.method() === 'POST' && first === 'targets' && third === 'test') {
       return second === 'e2e-nm-gotify'
