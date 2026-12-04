@@ -6,6 +6,7 @@ import type { ClusterStatusEntry } from '@/api/types'
 import {
   addressCandidates,
   buildJoinInfo,
+  joinVersionHint,
   clusterNodeRows,
   createParams,
   decodeJoinInfo,
@@ -56,6 +57,28 @@ describe('join information', () => {
     })
     expect(Object.keys(info)).toEqual(['ipAddress', 'fingerprint', 'peerLinks', 'ring_addr', 'totem'])
     expect(buildJoinInfo({ ...join, preferred_node: 'gone' })).toBeNull()
+  })
+
+  it('carries the cluster version as pveVersion (pve-cluster 9.1.17, pve-manager 9.2.39)', () => {
+    const info = buildJoinInfo({ ...join, 'pve-version': '9.3.1' })!
+    expect(Object.keys(info)).toEqual(['ipAddress', 'fingerprint', 'peerLinks', 'ring_addr', 'totem', 'pveVersion'])
+    expect(decodeJoinInfo(encodeJoinInfo(info))?.pveVersion).toBe('9.3.1')
+    expect(decodeJoinInfo(encodeJoinInfo(buildJoinInfo(join)!))).not.toHaveProperty('pveVersion')
+  })
+
+  it('hints at a minor and warns at a major version mismatch (joining stays possible)', () => {
+    expect(joinVersionHint('9.3.1', '9.3.0')).toBeNull()
+    expect(joinVersionHint('9.3.1', undefined)).toBeNull()
+    expect(joinVersionHint(undefined, '9.3.1')).toBeNull()
+    expect(joinVersionHint('9.2.25', 'garbage')).toBeNull()
+    const minor = joinVersionHint('9.2.25', '9.3.1')!
+    expect(minor.level).toBe('hint')
+    expect(minor.text).toContain('建议先升级本节点')
+    expect(joinVersionHint('9.3.1', '9.2.25')!.text).toContain('建议先升级集群')
+    const major = joinVersionHint('10.0.1', '9.3.1')!
+    expect(major.level).toBe('warning')
+    expect(major.text).toContain('请先升级集群')
+    expect(joinVersionHint('8.4.1', '9.3.1')!.text).toContain('请先升级本节点')
   })
 
   it('round-trips through base64 JSON, ignoring pasted line breaks', () => {

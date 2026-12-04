@@ -116,6 +116,15 @@ export interface HealthReport {
   ceph: string | null
 }
 
+/**
+ * The cluster ID from /cluster/status (pve-manager 9.2.33): on the cluster
+ * entry, or on the node entry of a standalone node. null on older versions.
+ */
+export function clusterIdOf(status: readonly ClusterStatusEntry[]): string | null {
+  for (const e of status) if (e['cluster-id']) return e['cluster-id']
+  return null
+}
+
 export function healthReport(status: readonly ClusterStatusEntry[], cephHealth: string | null | undefined): HealthReport {
   const cluster = status.find((e) => e.type === 'cluster')
   const nodes = status.filter((e): e is ClusterStatusNode => e.type === 'node')

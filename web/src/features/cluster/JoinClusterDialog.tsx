@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { CircleCheck } from 'lucide-react'
 
 import { joinCluster, useLinkCandidates } from '@/api/cluster'
+import { useNodeVersion } from '@/api/node-summary'
 import { CheckboxField, FieldInput, FieldTextarea, FormDialog, FormField, FormRow, FormSection, SwitchField } from '@/components/form'
 import { runTask, type TaskOutcome } from '@/components/tasks/tracker'
 
@@ -16,6 +17,7 @@ import {
   decodeJoinInfo,
   joinLinkRows,
   joinParams,
+  joinVersionHint,
   linkErrors,
   validateFingerprint,
   validateNodeId,
@@ -39,6 +41,7 @@ export interface JoinClusterDialogProps {
 export function JoinClusterDialog({ open, onOpenChange, node, guestCount, onFinished }: JoinClusterDialogProps) {
   const networks = useLinkCandidates(open ? node : null)
   const candidates = useMemo(() => addressCandidates(networks.data ?? []), [networks.data])
+  const localVersion = useNodeVersion(node, { enabled: open })
 
   const [assisted, setAssisted] = useState(true)
   const [pasted, setPasted] = useState('')
@@ -99,6 +102,8 @@ export function JoinClusterDialog({ open, onOpenChange, node, guestCount, onFini
     !!pastedError || !!hostError || !!fpError || !!pwError || Object.keys(errors).length > 0 || links.length === 0 || !!nodeidError || !!votesError
 
   const clusterName = info?.totem.cluster_name
+  // Only join information of pve-manager 9.2.39+ clusters carries the version.
+  const versionHint = joinVersionHint(localVersion.data?.version, info?.pveVersion)
   const target = clusterName || hostname.trim()
 
   return (
@@ -149,7 +154,13 @@ export function JoinClusterDialog({ open, onOpenChange, node, guestCount, onFini
         <p role="status" className="-mt-2 flex items-center gap-1.5 text-xs text-success-strong">
           <CircleCheck className="size-3.5" aria-hidden />
           集群 {clusterName || '（未命名）'} · {links.length} 条链路
+          {info.pveVersion && ` · Proxmox VE ${info.pveVersion}`}
         </p>
+      )}
+      {assisted && versionHint && (
+        <Notice tone={versionHint.level === 'warning' ? 'warning' : 'info'}>
+          <span data-testid="join-version-hint">{versionHint.text}</span>
+        </Notice>
       )}
 
       {showFields && (

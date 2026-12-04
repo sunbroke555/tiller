@@ -44,7 +44,7 @@ import { JoinClusterDialog } from './JoinClusterDialog'
 import { JoinInfoDialog } from './JoinInfoDialog'
 import { clusterNodeRows, linkPriority, totemFacts, usedLinkNumbers, voteSummary, type ClusterNodeRow } from './logic'
 import { RemoveNodeDialog } from './RemoveNodeDialog'
-import { Chip, Fact, Notice } from './ui'
+import { Chip, CopyValue, Fact, Notice } from './ui'
 
 type Dialog = { kind: 'create' | 'join' | 'info' } | { kind: 'remove'; node: string } | null
 
@@ -111,6 +111,7 @@ export default function ClusterPage() {
             name={cluster.name}
             quorate={!!cluster.quorate}
             version={join.data?.totem.config_version ?? cluster.version}
+            clusterId={cluster['cluster-id']}
             rows={rows}
             qdevice={qdevice.isPending && canAudit ? undefined : qdeviceConfigured}
             canAudit={canAudit}
@@ -181,6 +182,7 @@ function OverviewCard({
   name,
   quorate,
   version,
+  clusterId,
   rows,
   qdevice,
   canAudit,
@@ -191,6 +193,8 @@ function OverviewCard({
   name: string
   quorate: boolean
   version: string | number | undefined
+  /** pve-manager 9.2.33+. */
+  clusterId?: string
   rows: ClusterNodeRow[]
   qdevice: boolean | undefined
   canAudit: boolean
@@ -228,6 +232,12 @@ function OverviewCard({
           </Button>
         </div>
       </div>
+      {clusterId && (
+        <div className="mt-4 grid gap-1 text-sm sm:max-w-md" data-testid="cluster-id">
+          <span className="text-xs text-muted-foreground">集群 ID（备份软件等用来区分不同的集群）</span>
+          <CopyValue label="集群 ID" value={clusterId} />
+        </div>
+      )}
       {!quorate && (
         <Notice tone="error" className="mt-4">
           集群失去法定人数：/etc/pve 变为只读，客户机不能启动或修改配置。请尽快恢复离线节点或网络。
