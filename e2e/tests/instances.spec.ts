@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import path from 'node:path'
 
 // A fresh, isolated Tiller per project. Only a disposable API Token is created
@@ -28,7 +28,7 @@ test('首次设置管理员、多实例导航、控制台、改密和重启持�
   if (host === '192.168.0.6') throw new Error('拒绝对生产 PVE 创建测试 Token')
   const tokenName = `e2e-tiller-admin-${process.pid}-${testInfo.workerIndex}`
   const ssh = (command: string) => execFileSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', `root@${host}`, command], { encoding: 'utf8' })
-  const dir = mkdtempSync(path.join(tmpdir(), 'tiller-admin-e2e-'))
+  const dir = mkdtempSync(path.join(homedir(), '.config/pve-web/tiller-admin-e2e-'))
   const port = 8165 + testInfo.workerIndex
   const base = `http://127.0.0.1:${port}`
   let proc: ChildProcess | undefined
@@ -105,11 +105,21 @@ test('首次设置管理员、多实例导航、控制台、改密和重启持�
     await expect(page).toHaveURL(base + appPrefix(first) + '/')
     await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
     if (testInfo.project.name === 'desktop') {
+      await page.getByRole('button', { name: '资源实例：实验 PVE A' }).click()
+      await page.getByRole('menuitemradio', { name: '全部实例' }).click()
       const tree = page.getByRole('tree', { name: '资源树' })
       const branchA = tree.getByRole('treeitem', { name: '实例 实验 PVE A', exact: true })
       const branchB = tree.getByRole('treeitem', { name: '实例 实验 PVE B', exact: true })
-      await expect(branchA.locator('a[href*="/guest/"]')).toHaveCount(guests.length)
-      await expect(branchB.locator('a[href*="/guest/"]')).toHaveCount(guests.length)
+      // Inactive instances and template sections start collapsed. Other
+      // workers can create transient guests, so check each seeded guest by ID.
+      await branchB.getByRole('button', { name: '展开实例 实验 PVE B' }).click()
+      const fixtures = guests.filter((g) => [100, 101, 200, 9000].includes(g.vmid!))
+      expect(fixtures).toHaveLength(4)
+      for (const branch of [branchA, branchB]) {
+        await branch.getByRole('button', { name: '展开模板' }).first().click()
+      }
+      for (const g of fixtures) await expect(branchA.locator(`a[href="${appPrefix(first)}/guest/${g.node}/${g.type}/${g.vmid}"]`)).toBeVisible()
+      for (const g of fixtures) await expect(branchB.locator(`a[href="${appPrefix(second)}/guest/${g.node}/${g.type}/${g.vmid}"]`)).toBeVisible()
       for (const link of await branchB.locator('a[href*="/guest/"]').all()) {
         expect(await link.getAttribute('href')).toMatch(new RegExp('^' + appPrefix(second) + '/guest/'))
       }
@@ -121,10 +131,10 @@ test('首次设置管理员、多实例导航、控制台、改密和重启持�
       await page.route('**' + apiPrefix(second) + '/cluster/resources', (route) => route.fulfill({ status: 503, json: { message: '模拟断线' } }))
       await page.reload()
       await expect(branchB.getByRole('button', { name: '连接异常，点击重试' })).toBeVisible()
-      await expect(branchA.locator('a[href*="/guest/"]')).toHaveCount(guests.length)
+      for (const g of fixtures) await expect(branchA.locator(`a[href="${appPrefix(first)}/guest/${g.node}/${g.type}/${g.vmid}"]`)).toBeVisible()
       await page.unrouteAll()
       await branchB.getByRole('button', { name: '连接异常，点击重试' }).click()
-      await expect(branchB.locator('a[href*="/guest/"]')).toHaveCount(guests.length)
+      for (const g of fixtures) await expect(branchB.locator(`a[href="${appPrefix(second)}/guest/${g.node}/${g.type}/${g.vmid}"]`)).toBeVisible()
     } else {
       await page.getByRole('combobox', { name: 'PVE 实例' }).click()
       await page.getByRole('option', { name: '实验 PVE B', exact: true }).click()

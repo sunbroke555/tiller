@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { chooseOption, expect, test, type PveApi } from '../fixtures'
+import { chooseOption, expect, openPalette, test, type PveApi } from '../fixtures'
 
 // Area guest-create: the VM and CT creation wizards. Guests are created
 // (@lab, desktop) in the VMID range 3700–3799 only, named e2e-guest-create-*,
@@ -216,9 +216,7 @@ test.describe('创建向导', () => {
     await expect(page).toHaveURL(/\/create\/lxc$/)
 
     await page.goto('/')
-    if (mobile) await page.getByRole('button', { name: '搜索' }).click()
-    else await page.keyboard.press('Control+k')
-    await page.getByRole('dialog').getByRole('combobox').fill('创建虚拟机')
+    await (await openPalette(page, mobile)).fill('创建虚拟机')
     await page.getByRole('option', { name: '创建虚拟机' }).first().click()
     await expect(page).toHaveURL(/\/create\/qemu$/)
   })

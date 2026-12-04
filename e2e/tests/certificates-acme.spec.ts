@@ -82,20 +82,22 @@ test.describe('certificates', () => {
   })
 
   test('lists the node certificates with details', async ({ page, pve }) => {
-    const info = await pve.get<{ filename: string; fingerprint: string }[]>(`/nodes/${NODE}/certificates/info`)
+    const info = await pve.get<{ filename: string; fingerprint: string; subject: string; san: string[] }[]>(`/nodes/${NODE}/certificates/info`)
     const ssl = info.find((c) => c.filename === 'pve-ssl.pem')!
+    const commonName = ssl.subject.match(/(?:^|\/)CN=([^/]+)/)?.[1]
+    expect(commonName).toBeTruthy()
     await page.goto(`/node/${NODE}/certificates`)
     const certs = panel(page).getByRole('region', { name: '证书', exact: true })
     await expect(certs.getByRole('button', { name: '查看证书 pve-root-ca.pem' })).toBeVisible()
     const row = certs.getByRole('button', { name: '查看证书 pve-ssl.pem' })
-    await expect(row).toContainText(`${NODE}.lan`)
+    await expect(row).toContainText(commonName!)
     await expect(row).toContainText(/天后到期|年后到期/)
     await row.click()
     const dialog = page.getByRole('dialog', { name: '节点证书（集群 CA 签发）' })
     await expect(dialog.getByLabel('指纹')).toHaveText(ssl.fingerprint)
     const sans = dialog.getByRole('list', { name: '备用名称' })
-    await expect(sans).toContainText(`${NODE}.lan`)
-    await expect(sans).toContainText('::1')
+    expect(ssl.san.length).toBeGreaterThan(0)
+    for (const name of ssl.san) await expect(sans).toContainText(name.includes(':') ? new URL(`http://[${name}]`).hostname.slice(1, -1) : name)
     await expect(dialog).toContainText('PVE Cluster Manager CA')
     await dialog.getByRole('button', { name: '显示 PEM' }).click()
     await expect(dialog.getByLabel('PEM')).toContainText('BEGIN CERTIFICATE')
@@ -239,7 +241,7 @@ test.describe('certificates', () => {
     expect((await pve.get<{ plugin: string }[]>('/cluster/acme/plugins')).map((p) => p.plugin)).not.toContain(NAME)
   })
 
-  test('register, view, update and deactivate an ACME account (Let’s Encrypt staging)', { tag: '@lab' }, async ({ page, pve, cleanup }) => {
+  test('register, view, update and deactivate an ACME account (Let’s Encrypt staging)', { tag: '@lab' }, async ({ rootPam, page, pve, cleanup }) => {
     test.setTimeout(150_000)
     try {
       await pve.get('/cluster/acme/meta', { directory: STAGING })
@@ -249,7 +251,7 @@ test.describe('certificates', () => {
     await removeAccount(pve)
     cleanup.add(() => removeAccount(pve))
 
-    await page.goto(`/node/${NODE}/certificates`)
+    await page.goto(rootPam.path(`/node/${NODE}/certificates`))
     const accounts = panel(page).getByRole('region', { name: 'ACME 账户', exact: true })
     await accounts.getByRole('button', { name: '注册账户' }).click()
     let dialog = page.getByRole('dialog', { name: '注册 ACME 账户' })

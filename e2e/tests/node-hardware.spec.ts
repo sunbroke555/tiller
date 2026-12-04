@@ -2,7 +2,7 @@ import { test, expect, type BrowserContext, type TestInfo } from '@playwright/te
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { createServer, type AddressInfo } from 'node:net'
 
@@ -13,11 +13,12 @@ async function laboratory(context: BrowserContext, info: TestInfo, usePassword =
   const labURL = process.env.PVE_LAB_URL!
   const node = process.env.PVE_LAB_NODE!
   const host = new URL(labURL).hostname
-  if (host !== '192.168.0.246' || node !== 'pvelab-c1') throw new Error('硬件安装测试仅允许 pvelab-c1 实验节点')
+  if (host !== process.env.PVE_LAB_HOST || ['192.168.0.5', '192.168.0.6'].includes(host) || node !== 'pvelab-c1') throw new Error('硬件安装测试仅允许 pvelab-c1 实验节点')
   const ssh = (command: string) => execFileSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', `root@${host}`, command], { encoding: 'utf8' })
+  expect(ssh('hostname -s').trim()).toBe(node)
   const tokenName = `e2e-hardware-${process.pid}-${info.workerIndex}`
   const token = JSON.parse(ssh(`pveum user token add root@pam ${tokenName} --privsep 0 --output-format json`)) as { value: string; 'full-tokenid': string }
-  const dir = mkdtempSync(path.join(tmpdir(), 'tiller-hardware-e2e-'))
+  const dir = mkdtempSync(path.join(homedir(), '.config/pve-web/tiller-hardware-e2e-'))
   const listener = createServer()
   await new Promise<void>((resolve, reject) => { listener.once('error', reject); listener.listen(0, '127.0.0.1', resolve) })
   const port = (listener.address() as AddressInfo).port
@@ -184,9 +185,9 @@ test('接入只在系统页，自动 SMART、休眠缓存、旧版升级与三�
     snapshot.smartAuto = false
     await page.goto(lab.app + '/system')
     await settings.getByRole('button', { name: '启用自动 SMART' }).click()
-    await expect(dialog.getByRole('status')).toContainText('接入完成')
+    await expect(dialog.getByRole('status')).toContainText('更新完成')
     await dialog.getByRole('button', { name: '完成', exact: true }).click()
-    await expect(settings).toContainText('SMART 在节点后台每 10 分钟采集')
+    await expect(settings).toContainText('SMART 每 10 分钟采集')
     await settings.getByRole('button', { name: '停止采集', exact: true }).click()
     await dialog.getByLabel('PVE root@pam 密码').fill('stop-test-password')
     await dialog.getByRole('button', { name: '授权并停止', exact: true }).click()

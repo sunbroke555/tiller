@@ -143,7 +143,7 @@ test.describe('storage list and summary', () => {
     const dlg = page.getByRole('dialog', { name: '容器模板' })
     await expect(dlg.getByRole('list', { name: '模板' }).getByRole('listitem').first()).toBeVisible({ timeout: 20_000 })
     await dlg.getByRole('radio', { name: '系统' }).click()
-    await dlg.getByRole('searchbox', { name: '搜索模板' }).fill(have ? have.package : 'debian')
+    await dlg.getByRole('searchbox', { name: '搜索模板' }).fill(have ? have.template : 'debian')
     const items = dlg.getByRole('list', { name: '模板' }).getByRole('listitem')
     await expect(items.first()).toBeVisible()
     if (have) await expect(dlg.getByRole('button', { name: `下载 ${have.package} ${have.version}`, exact: true })).toHaveText('已下载')
