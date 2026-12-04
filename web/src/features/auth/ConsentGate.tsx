@@ -55,7 +55,7 @@ export function ConsentGate() {
           <ScrollText className="size-5 text-brand-strong" aria-hidden /> 使用须知
         </span>
       }
-      description="登录前请阅读并同意以下内容"
+      description="使用此实例前请阅读并同意以下内容"
       size="lg"
       footer={
         <Button size="lg" className="w-full sm:w-auto" onClick={accept}>

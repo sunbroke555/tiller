@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from 'react'
 
 import { getInstanceScope } from '@/api/instance-scope'
 import { rememberInstance, useInstances } from '@/api/instances'
+import { ConsentGate } from '@/features/auth/ConsentGate'
 import { Button } from '@/components/ui/button'
 
 /** Refuse stale/deleted scopes before mounting any PVE queries or actions. */
@@ -18,7 +19,7 @@ function ScopedBoundary({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (valid) rememberInstance(scope)
   }, [valid, scope])
-  if (valid) return children
+  if (valid) return <>{children}<ConsentGate /></>
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-4 px-6 text-center">
       <h1 className="font-sans text-xl font-semibold">{catalog.isPending ? '正在连接实例…' : catalog.isError ? '无法读取实例列表' : '实例连接已变更'}</h1>

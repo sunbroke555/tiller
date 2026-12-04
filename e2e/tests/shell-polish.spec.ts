@@ -347,29 +347,30 @@ test('account: change password, add TOTP, log in with it', { tag: '@lab' }, asyn
 
 // --------------------------------------------------------- login & session
 
+test('instance consent text must be accepted before using that instance', async ({ page, pve }) => {
+  const configPath = pve.apiBase.replace(/\/api2\/json$/, '/api/config')
+  const res = await page.request.get(configPath)
+  expect(res.ok()).toBe(true)
+  expect(await res.json()).toHaveProperty('consentText')
+  await page.route('**' + configPath, (route) =>
+    route.fulfill({ json: { consentText: '## 访问规则\n\n仅限**授权人员**使用。' } }))
+  await page.goto('/datacenter')
+  const dialog = page.getByRole('dialog', { name: '使用须知' })
+  await expect(dialog.getByRole('heading', { name: '访问规则' })).toBeVisible()
+  await expect(dialog.getByText('授权人员')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '我已阅读并同意' }).click()
+  await expect(dialog).toBeHidden()
+  const config = page.waitForResponse((r) => new URL(r.url()).pathname === configPath)
+  await page.reload()
+  await config
+  await expect(page.getByRole('heading', { name: '数据中心', exact: true }).first()).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+})
+
 test.describe('logged out', () => {
   test.use({ storageState: { cookies: [], origins: [] } })
-
-  test('consent text from the server is shown before login', async ({ page, request }) => {
-    const res = await request.get('/api/config')
-    expect(res.ok()).toBe(true)
-    expect(await res.json()).toHaveProperty('consentText')
-
-    await page.route('**/api/config', (route) =>
-      route.fulfill({ json: { consentText: '## 访问规则\n\n仅限**授权人员**使用。' } }),
-    )
-    await page.goto('/login')
-    const dialog = page.getByRole('dialog', { name: '使用须知' })
-    await expect(dialog.getByRole('heading', { name: '访问规则' })).toBeVisible()
-    await expect(dialog.getByText('授权人员')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(dialog).toBeVisible() // cannot be dismissed without accepting
-    await dialog.getByRole('button', { name: '我已阅读并同意' }).click()
-    await expect(dialog).toBeHidden()
-    await page.reload()
-    await expect(page.getByLabel('用户名')).toBeVisible()
-    await expect(page.getByRole('dialog', { name: '使用须知' })).toHaveCount(0) // accepted for this session
-  })
 
   test('a leftover expired session says why the user has to log in again', async ({ page }) => {
     await page.goto('/login')
