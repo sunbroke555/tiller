@@ -4,6 +4,7 @@ import type { NavigateFunction } from 'react-router'
 
 import type { StorageContent, StorageResource } from '@/api/types'
 import type { ActionDef, TabDef } from '@/components/page/registry'
+import { GENERIC_CONTENT, isVolumeType } from '@/lib/storage-content'
 
 /** Props every storage tab component receives. */
 export interface StorageTabProps {
@@ -36,10 +37,17 @@ export const STORAGE_CONTENT_LABEL: Record<StorageContent, string> = {
   import: '导入',
 }
 
-/** "images,rootdir" → ['images', 'rootdir'] (unknown types dropped). */
+/**
+ * "images,rootdir" → ['images', 'rootdir'] (unknown types dropped). A guest
+ * volume type (vm-vol, vm-state, ct-vol; PVE ≥ 9.2.29) counts as its generic
+ * type, so a storage restricted to VM disks still shows its disks.
+ */
 export function storageContents(content: string | undefined): StorageContent[] {
-  return (content ?? '')
-    .split(',')
-    .map((c) => c.trim())
-    .filter((c): c is StorageContent => c in STORAGE_CONTENT_LABEL)
+  const out: StorageContent[] = []
+  for (const raw of (content ?? '').split(',')) {
+    const t = raw.trim()
+    const c = isVolumeType(t) ? GENERIC_CONTENT[t] : t
+    if (c in STORAGE_CONTENT_LABEL && !out.includes(c as StorageContent)) out.push(c as StorageContent)
+  }
+  return out
 }

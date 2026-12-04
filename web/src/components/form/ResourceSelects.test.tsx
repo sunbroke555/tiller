@@ -57,6 +57,29 @@ describe('StorageSelect', () => {
   })
 })
 
+describe('StorageSelect volume types', () => {
+  // PVE ≥ 9.2.29 lists a storage restricted to VM states for content=images too.
+  beforeEach(() => {
+    responses['/api2/json/nodes/c1/storage'] = [
+      { storage: 'a-state', type: 'dir', content: 'vm-state', active: 1 },
+      { storage: 'b-disks', type: 'lvm', content: 'vm-vol,ct-vol', active: 1 },
+      { storage: 'c-all', type: 'dir', content: 'images,iso', active: 1 },
+    ]
+  })
+
+  it('offers only storages that allow VM disks for images', async () => {
+    const onValueChange = vi.fn()
+    renderWithClient(<StorageSelect node="c1" content="images" value={undefined} onValueChange={onValueChange} />)
+    await waitFor(() => expect(onValueChange).toHaveBeenCalledWith('b-disks'))
+  })
+
+  it('offers VM state storages with volumeType vm-state', async () => {
+    const onValueChange = vi.fn()
+    renderWithClient(<StorageSelect node="c1" content="images" volumeType="vm-state" value={undefined} onValueChange={onValueChange} />)
+    await waitFor(() => expect(onValueChange).toHaveBeenCalledWith('a-state'))
+  })
+})
+
 describe('NodeSelect', () => {
   it('does not guess a node on a cluster by default', async () => {
     const onValueChange = vi.fn()

@@ -454,7 +454,7 @@ export function VmStateStorageDialog(props: DialogRenderProps) {
   return (
     <FormDialog {...props} title="VM 状态存储" description="休眠和带内存的快照把内存状态保存在这里。" submitDisabled={!params} onSubmit={() => save(params, { title: '修改 VM 状态存储' })}>
       <FormField label="存储" name="vmstatestorage">
-        <StorageSelect node={node} content="images" value={value} onValueChange={setValue} emptyOption="自动（虚拟机所在存储或 local）" />
+        <StorageSelect node={node} content="images" volumeType="vm-state" value={value} onValueChange={setValue} emptyOption="自动（虚拟机所在存储或 local）" />
       </FormField>
     </FormDialog>
   )

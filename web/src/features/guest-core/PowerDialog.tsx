@@ -147,6 +147,7 @@ export function PowerDialog({ ctx, open, onOpenChange, initial }: PowerDialogPro
               <StorageSelect
                 node={node}
                 content="images"
+                volumeType="vm-state"
                 value={statestorage}
                 onValueChange={setStatestorage}
                 emptyOption="自动"

@@ -4,6 +4,7 @@ import { useClusterResources, useClusterStatus, useNodeNetworks, useNodeStorages
 import { isNode, type NodeStorage, type StorageContent } from '@/api/types'
 import { StatusDot } from '@/components/StatusDot'
 import { formatBytes, formatPercent, ratio } from '@/lib/format'
+import { contentAllows, defaultVolumeType, type VolumeType } from '@/lib/storage-content'
 import { METRIC_TEXT, usageTone } from '@/lib/metric-status'
 
 import { SelectField, type SelectOption } from './SelectField'
@@ -37,6 +38,12 @@ export interface StorageSelectProps extends CommonProps {
   node: string | null | undefined
   /** Only storages that can hold this content (images, rootdir, iso, vztmpl, backup, …). */
   content?: StorageContent | readonly StorageContent[]
+  /**
+   * The guest volume type the storage must allow (PVE ≥ 9.2.29 can restrict
+   * a storage to vm-vol / vm-state / ct-vol). Default: vm-vol for "images",
+   * ct-vol for "rootdir"; pass "vm-state" for a VM state storage.
+   */
+  volumeType?: VolumeType
   /** Hide storages that are not active on the node. Default true. */
   activeOnly?: boolean
   /** Extra filter, e.g. only storages that support snapshots. */
@@ -47,6 +54,7 @@ export interface StorageSelectProps extends CommonProps {
 export function StorageSelect({
   node,
   content,
+  volumeType,
   activeOnly = true,
   filter,
   value,
@@ -58,12 +66,15 @@ export function StorageSelect({
   className,
 }: StorageSelectProps) {
   const { data, isPending, isError } = useNodeStorages(node, content)
+  // PVE lists a storage restricted to another volume type of the guest for
+  // the generic content too (e.g. a vm-state-only storage for "images").
+  const vtype = volumeType ?? defaultVolumeType(content)
   const storages = useMemo(
     () =>
       (data ?? [])
-        .filter((s) => (!activeOnly || s.active !== 0) && (!filter || filter(s)))
+        .filter((s) => (!activeOnly || s.active !== 0) && (!vtype || s.content === undefined || contentAllows(s.content, vtype)) && (!filter || filter(s)))
         .sort((a, b) => a.storage.localeCompare(b.storage)),
-    [data, activeOnly, filter],
+    [data, activeOnly, filter, vtype],
   )
   const options: SelectOption[] = storages.map((s) => ({
     value: s.storage,

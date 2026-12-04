@@ -172,7 +172,7 @@ export function BulkDialog({ open, onOpenChange, action, guests, scope, initialS
             <SwitchField label="挂起到磁盘（休眠）" description="关闭时只暂停在内存中，主机重启会丢失状态。" checked={toDisk} onCheckedChange={setToDisk} />
             {toDisk && statNode && (
               <FormField label="状态存储" name="statestorage">
-                <StorageSelect node={statNode} content="images" value={statestorage} onValueChange={setStatestorage} emptyOption="自动" />
+                <StorageSelect node={statNode} content="images" volumeType="vm-state" value={statestorage} onValueChange={setStatestorage} emptyOption="自动" />
               </FormField>
             )}
           </>
