@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { compareVersions, featureSupport } from './pve-features'
+import { compareVersions, featureSupport, packageFeatureSupport } from './pve-features'
 
 describe('compareVersions', () => {
   it('compares numeric parts, not strings', () => {
@@ -29,6 +29,13 @@ describe('featureSupport', () => {
 })
 
 describe('PVE 9.3 features', () => {
+  it('uses the installed package when APT has a newer candidate', () => {
+    const row = { Package: 'libpve-storage-perl', CurrentState: 'Installed', OldVersion: '9.1.19', Version: '9.1.26' }
+    expect(packageFeatureSupport('storageRemoveDigest', [row])).toBe('unsupported')
+    expect(packageFeatureSupport('iscsiManagedMultipath', [row])).toBe('supported')
+    expect(packageFeatureSupport('storageRemoveDigest', [{ ...row, CurrentState: 'ConfigFiles' }])).toBe('unknown')
+  })
+
   it('gates on the versions from the changelogs', () => {
     expect(featureSupport('accessLog', '9.2.30')).toBe('unsupported')
     expect(featureSupport('accessLog', '9.2.31')).toBe('supported')

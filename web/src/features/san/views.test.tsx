@@ -57,7 +57,7 @@ function setup(route: Route, managerVersion = '9.3.1') {
     vi.fn(async (input: string, init?: RequestInit) => {
       const url = new URL(input, 'http://x')
       calls.push({ method: init?.method ?? 'GET', url, body: typeof init?.body === 'string' ? init.body : undefined })
-      if (url.pathname.endsWith('/apt/versions')) return json({ data: [{ Package: 'pve-manager', Version: managerVersion }] })
+      if (url.pathname.endsWith('/apt/versions')) return json({ data: [{ Package: 'pve-manager', CurrentState: 'Installed', OldVersion: managerVersion, Version: managerVersion }] })
       if (url.pathname.endsWith('/api2/json/version')) return json({ data: { version: managerVersion } })
       return route(url.pathname, init) ?? json({ data: null, message: 'not implemented' }, 501)
     }),
@@ -112,7 +112,7 @@ describe('NodeSanTab', () => {
     const wrapper = setup(() => undefined, '9.2.30')
     render(<NodeSanTab node="pve1" resource={resource} />, { wrapper })
     expect(await screen.findByText(/需要 pve-manager 9\.2\.36 或更新/)).toBeInTheDocument()
-    expect(screen.queryByRole('group', { name: 'SAN 视图' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'SAN 视图' })).not.toBeInTheDocument()
   })
 })
 

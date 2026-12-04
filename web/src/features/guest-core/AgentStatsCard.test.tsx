@@ -15,7 +15,7 @@ function json(body: unknown, status = 200) {
 
 const unsupported = (cmd: string) => json({ data: null, message: `VM 100 qmp command 'guest-${cmd}' failed - The command guest-${cmd} has not been found` }, 500)
 
-function setup(route: Route, apt: () => Response = () => json({ data: [{ Package: 'qemu-server', Version: '9.2.14' }] })) {
+function setup(route: Route, apt: () => Response = () => json({ data: [{ Package: 'qemu-server', CurrentState: 'Installed', OldVersion: '9.2.14', Version: '9.2.24' }] })) {
   const calls: string[] = []
   const fetchMock = vi.fn(async (input: string) => {
     const path = new URL(input, 'http://x').pathname
@@ -93,7 +93,7 @@ describe('AgentStatsCard', () => {
   it('renders nothing and asks nothing on PVE without the endpoints', async () => {
     const { calls, wrapper } = setup(
       () => undefined,
-      () => json({ data: [{ Package: 'qemu-server', Version: '9.2.13' }] }),
+      () => json({ data: [{ Package: 'qemu-server', CurrentState: 'Installed', OldVersion: '9.2.13', Version: '9.2.24' }] }),
     )
     const { container } = render(<AgentStatsCard node="pve1" vmid={100} active />, { wrapper })
     await waitFor(() => expect(calls.some((c) => c.endsWith('/apt/versions'))).toBe(true))

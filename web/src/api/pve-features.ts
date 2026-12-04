@@ -6,8 +6,8 @@
 // changelogs: GET /nodes/{node}/apt/versions gives the exact package version;
 // without Sys.Audit, pve-manager features fall back to GET /version.
 
-import { useAptVersions } from './node-summary'
-import { useNodes, useVersion } from './queries'
+import { type AptPackageVersion, useAptVersions } from './node-summary'
+import { useVersion } from './queries'
 
 export const PVE_FEATURES = {
   /** GET /nodes/{node}/journal: structured, identifiers, units, priority, unit, service, kernel. */
@@ -103,20 +103,17 @@ export function featureSupport(feature: PveFeature, installed: string | undefine
   return compareVersions(installed, PVE_FEATURES[feature].min) >= 0 ? 'supported' : 'unsupported'
 }
 
-/**
- * Whether `node` (or, for cluster-wide APIs, the first online node) provides
- * `feature`. Callers hide controls on "unsupported"; "unknown" means the
- * version could not be read, so read-only calls may still be tried and must
- * tolerate 501.
- */
-export function usePveFeature(feature: PveFeature, node?: string): FeatureSupport {
+/** APT reports the repository candidate in Version and the installed release in OldVersion. */
+export function packageFeatureSupport(feature: PveFeature, packages?: readonly AptPackageVersion[]): FeatureSupport {
+  const row = packages?.find(p => p.Package === PVE_FEATURES[feature].pkg)
+  return featureSupport(feature, row?.CurrentState === 'Installed' ? row.OldVersion : undefined)
+}
+
+/** Cluster-level requests execute on the API server. PVE resolves "localhost" to that node. */
+export function usePveFeature(feature: PveFeature, node = 'localhost'): FeatureSupport {
   const { pkg } = PVE_FEATURES[feature]
-  const nodes = useNodes({ enabled: !node })
-  const target = node ?? nodes.data?.find((n) => n.status === 'online')?.node ?? ''
-  const apt = useAptVersions(target, { enabled: !!target, retry: false })
+  const apt = useAptVersions(node, { enabled: !!node, retry: false })
   const version = useVersion({ enabled: pkg === 'pve-manager' })
-  const installed = apt.data?.find((p) => p.Package === pkg)?.Version
-  if (installed) return featureSupport(feature, installed)
-  if (pkg === 'pve-manager' && (apt.isError || !target)) return featureSupport(feature, version.data?.version)
-  return 'unknown'
+  if (pkg === 'pve-manager' && (apt.isError || !node)) return featureSupport(feature, version.data?.version)
+  return packageFeatureSupport(feature, apt.data)
 }
