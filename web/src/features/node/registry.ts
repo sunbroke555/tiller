@@ -122,7 +122,8 @@ export const nodeTabs: NodeTabDef[] = [
     icon: Download,
     order: 100,
     visible: online,
-    // Repositories and versions need Sys.Audit; the package list itself Sys.Modify (checked inside).
+    // Repositories, versions and (pve-manager 9.2.31+) the package list and history need
+    // Sys.Audit; older nodes list packages only with Sys.Modify (checked inside).
     permission: { privs: 'Sys.Audit' },
     component: lazy(() => import('@/features/node-updates/UpdatesTab')),
   },

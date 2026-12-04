@@ -14,13 +14,16 @@ export function ChangelogDialog({
   update,
   open,
   onOpenChange,
+  canReadChangelog = true,
 }: {
   node: string
   update: AptUpdate | null
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Sys.Modify: the changelog gets downloaded from the repositories. */
+  canReadChangelog?: boolean
 }) {
-  const changelog = useAptChangelog(node, update?.Package ?? '', update?.Version ?? '', { enabled: open && !!update })
+  const changelog = useAptChangelog(node, update?.Package ?? '', update?.Version ?? '', { enabled: open && !!update && canReadChangelog })
 
   return (
     <ResponsiveDialog
@@ -62,7 +65,9 @@ export function ChangelogDialog({
               aria-label="变更日志"
               tabIndex={0}
             >
-              {changelog.isPending ? (
+              {!canReadChangelog ? (
+                <p className="text-sm text-muted-foreground">查看变更日志需要 Sys.Modify 权限。</p>
+              ) : changelog.isPending ? (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <LoaderCircle className="size-4 animate-spin" /> 正在读取变更日志…
                 </div>

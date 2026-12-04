@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { ArrowRight, ChevronRight, LoaderCircle, PackageCheck, PackageSearch, RefreshCw, Search, ShieldOff, SquareTerminal } from 'lucide-react'
+import { ArrowRight, ChevronRight, FileText, LoaderCircle, PackageCheck, PackageSearch, RefreshCw, Search, ShieldOff, SquareTerminal } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { nodeKeys } from '@/api/node-summary'
@@ -18,12 +18,29 @@ import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 
 import { ChangelogDialog } from './ChangelogDialog'
+import { UpdateChangelogsDialog } from './UpdateChangelogsDialog'
 import { nodeUpgradePath, UPGRADE_USER } from './paths'
 import { filterUpdates, groupUpdates, isKernelPackage, originLabel } from './updates'
 
-/** Pending updates (GET apt/update) grouped by origin, with refresh, upgrade and changelogs. */
-export function PackageUpdates({ node, canModify }: { node: string; canModify: boolean }) {
-  const updates = useAptUpdates(node, { enabled: canModify })
+/**
+ * Pending updates (GET apt/update) grouped by origin, with refresh, upgrade
+ * and changelogs. Listing needs Sys.Modify, or Sys.Audit on pve-manager
+ * 9.2.31+ (`canList`); refreshing and changelogs keep needing Sys.Modify.
+ * `allChangelogs`: the node has GET apt/update-changelogs.
+ */
+export function PackageUpdates({
+  node,
+  canList,
+  canModify,
+  allChangelogs = false,
+}: {
+  node: string
+  canList: boolean
+  canModify: boolean
+  allChangelogs?: boolean
+}) {
+  const updates = useAptUpdates(node, { enabled: canList })
+  const [allOpen, setAllOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [details, setDetails] = useState(false)
   const [open, setOpen] = useState<AptUpdate | null>(null)
@@ -36,7 +53,7 @@ export function PackageUpdates({ node, canModify }: { node: string; canModify: b
   const kernel = (all ?? []).some((u) => isKernelPackage(u.Package))
   const root = usePveIdentity() === UPGRADE_USER
 
-  if (!canModify) {
+  if (!canList) {
     return (
       <GlassCard>
         <EmptyState
@@ -64,10 +81,16 @@ export function PackageUpdates({ node, canModify }: { node: string; canModify: b
             spellCheck={false}
           />
         </div>
-        <RefreshButton node={node} className="flex-1 sm:flex-none" />
+        <RefreshButton node={node} disabled={!canModify} className="flex-1 sm:flex-none" />
+        {allChangelogs && canModify && (
+          <Button variant="outline" onClick={() => setAllOpen(true)} disabled={!all?.length} className="flex-1 sm:flex-none">
+            <FileText /> 全部变更日志
+          </Button>
+        )}
         <UpgradeButton node={node} root={root} className="flex-1 sm:flex-none" />
       </div>
       {!root && <p className="-mt-1 text-xs text-muted-foreground">只有 root@pam 可以通过 Shell 升级软件包。</p>}
+      {!canModify && <p className="-mt-1 text-xs text-muted-foreground">刷新软件包索引和查看变更日志需要 Sys.Modify 权限。</p>}
 
       {updates.isError && !all ? (
         <ErrorCard error={updates.error} onRetry={() => void updates.refetch()} title="无法读取可更新的软件包" />
@@ -120,7 +143,8 @@ export function PackageUpdates({ node, canModify }: { node: string; canModify: b
         </>
       )}
 
-      <ChangelogDialog node={node} update={last} open={!!open} onOpenChange={(o) => !o && setOpen(null)} />
+      <ChangelogDialog node={node} update={last} open={!!open} onOpenChange={(o) => !o && setOpen(null)} canReadChangelog={canModify} />
+      {allChangelogs && canModify && <UpdateChangelogsDialog node={node} open={allOpen} onOpenChange={setAllOpen} />}
     </div>
   )
 }
@@ -169,7 +193,7 @@ function Versions({ update: u, className }: { update: AptUpdate; className?: str
 }
 
 /** POST apt/update: apt-get update as a task, its log opened right away (like the official TaskViewer). */
-function RefreshButton({ node, className }: { node: string; className?: string }) {
+function RefreshButton({ node, disabled, className }: { node: string; disabled?: boolean; className?: string }) {
   const [busy, setBusy] = useState(false)
   const refresh = async () => {
     const title = `刷新软件包索引（${node}）`
@@ -188,7 +212,7 @@ function RefreshButton({ node, className }: { node: string; className?: string }
     }
   }
   return (
-    <Button variant="outline" onClick={() => void refresh()} disabled={busy} className={className}>
+    <Button variant="outline" onClick={() => void refresh()} disabled={busy || disabled} className={className}>
       {busy ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
       {busy ? '正在刷新…' : '刷新'}
     </Button>
