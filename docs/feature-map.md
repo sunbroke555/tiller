@@ -185,9 +185,9 @@
 ### 2.1 Summary / Notes / 列表
 
 - **数据中心健康** · `overview/dc-health` · P1
-  - 用户操作：显示集群法定人数、在线/离线节点数、Ceph 健康（若安装）。
+  - 用户操作：显示集群法定人数、在线/离线节点数、Ceph 健康（若安装）、可复制的集群 ID。
   - API：`GET /cluster/status`；`GET /cluster/ceph/status`
-  - 要点：Ceph 未安装时请求会报错，需容错。
+  - 要点：Ceph 未安装时请求会报错，需容错。集群 ID（pve-manager ≥ 9.2.33，`guestIdentity`）在 type=cluster 条目的 `cluster-id`，单节点在自己的 node 条目上；旧版没有就不显示。
 - **客户机统计** · `overview/dc-guests` · P1
   - 用户操作：按 VM/CT 统计 运行/停止/模板 数量，点击跳到筛选后的列表。
   - API：`GET /cluster/resources`
@@ -229,11 +229,11 @@
 - **加入信息** · `cluster/cluster-join-info` · P3
   - 用户操作：显示/复制 Join Information（base64 串：IP、指纹、totem 等），供其他节点加入。
   - API：`GET /cluster/config/join`
-  - 要点：参数 node（指定哪个节点的信息）。返回 nodelist、totem、config_digest、preferred_node；UI 编码为 base64 JSON。
+  - 要点：参数 node（指定哪个节点的信息）。返回 nodelist、totem、config_digest、preferred_node，以及 `pve-version`（集群节点中最高的 pve-manager 版本，pve-manager ≥ 9.2.39，`clusterJoinVersion`）；UI 编码为 base64 JSON，版本作为 `pveVersion` 放在最后。集群页概要同时显示可复制的集群 ID。
 - **加入集群** · `cluster/cluster-join` · P3
   - 用户操作：粘贴 Join Information，自动填入对端地址与指纹，输入对端 root 密码，设置本节点 links。
-  - API：`POST /cluster/config/join`
-  - 要点：参数 hostname、fingerprint、password、link0..、nodeid、votes、force。返回 UPID；加入后本节点证书变化，当前会话会失效（需提示重新登录）。
+  - API：`POST /cluster/config/join`；`GET /nodes/{node}/version`
+  - 要点：参数 hostname、fingerprint、password、link0..、nodeid、votes、force。返回 UPID；加入后本节点证书变化，当前会话会失效（需提示重新登录）。加入信息带 `pveVersion` 时与本节点版本比较：小版本不同给提示（建议先升级较旧的一方），大版本不同给警告；两种情况都允许加入。
 - **移除节点/添加节点（API）** · `cluster/cluster-node-remove` · P3
   - 用户操作：官方 UI 不提供删除节点（CLI pvecm delnode）。API 可用，决定：仅只读展示，不实现删除。
   - API：`DELETE /cluster/config/nodes/{node}`；`POST /cluster/config/nodes/{node}`
@@ -264,7 +264,11 @@
 - **数据中心选项** · `dc-options/dc-options-all` · P3
   - 用户操作：键盘布局、HTTP 代理、默认控制台（noVNC/xterm.js/SPICE）、邮件发件人、MAC 前缀、迁移设置（类型 secure/insecure、迁移网络）、复制设置、HA 设置（关机策略 freeze/failover/migrate/conditional）、集群资源调度 CRS（ha 调度 basic/static/dynamic、启动时重平衡、自动重平衡及其阈值/保持时长/边距/方法）、U2F、WebAuthn（rp/origin/id，Auto-fill）、带宽限制（默认/恢复/迁移/克隆/移动盘）、最大并发 worker、下一个可用 VMID 范围、同意书文本、默认界面语言、位置。
   - API：`GET /cluster/options`；`PUT /cluster/options`；`GET /nodes/{node}/network`
-  - 要点：全部是 /cluster/options 的属性串：migration=`type=secure,network=10.0.0.0/24`、ha=`shutdown_policy=conditional`、crs=`ha=static,ha-rebalance-on-start=1,ha-auto-rebalance=1,ha-auto-rebalance-method=topsis`、notify（旧式通知：fencing/package-updates/replication 的目标）、bwlimit=`default=..,restore=..`、next-id=`lower=100,upper=999999`、webauthn=`rp=..,origin=https://..,id=..`、consent-text、language、location、fencing（实验性）。删除用 delete=key。
+  - 要点：全部是 /cluster/options 的属性串：migration=`type=secure,network=10.0.0.0/24`、ha=`shutdown_policy=conditional`、crs=`ha=static,ha-rebalance-on-start=1,ha-auto-rebalance=1,ha-auto-rebalance-method=topsis`、notify（旧式通知：fencing/package-updates/replication 的目标）、bwlimit=`default=..,restore=..`、next-id=`lower=100,upper=999999,unique=1,enforce=1`（unique/enforce：pve-manager ≥ 9.2.30，`nextIdUnique`；upper 不含，最大 1000000000，界面里随输入检查上限大于下限，称“客户机 ID”）、webauthn=`rp=..,origin=https://..,id=..`、consent-text、language、location、fencing（实验性）。删除用 delete=key。
+- **API 令牌策略** · `dc-options/dc-token-policy` · P3
+  - 用户操作：要求过期时间、最长有效期（天）、无过期时间时默认最长有效期、不允许延长过期时间、重新生成密钥时可延长、要求权限分离。
+  - API：`GET /cluster/options`；`PUT /cluster/options`
+  - 要点：pve-manager ≥ 9.2.31（`tokenPolicy`）。token-policy=`require-expiry=1,max-lifetime=<秒>,default-to-max-lifetime=1,disallow-expiry-extension=1,allow-extension-on-regenerate=1,require-privilege-separation=1`；GET 返回解析后的对象，且没有 Sys.Audit 的用户也能读到。max-lifetime 隐含 require-expiry；没改天数时保存原来的秒数。全部关闭即 delete。
 - **标签样式** · `dc-options/dc-tag-style` · P3
   - 用户操作：形状（full/circle/dense/none）、排序（config/alphabetical）、大小写敏感、按标签覆盖颜色（背景/文字）。
   - API：`GET /cluster/options`；`PUT /cluster/options`
@@ -304,7 +308,7 @@
 - **创建/编辑备份任务** · `backup-jobs/backup-job-edit` · P2
   - 用户操作：常规：节点、存储、计划（calendar event，带示例下拉）、选择模式（全部/包含所选/排除所选/资源池）、客户机勾选、压缩、模式、启用、任务备注、通知模式与邮件；保留：keep-*；备注模板；高级：带宽、zstd 线程、IO 优先级、fleecing（存储）、repeat-missed、PBS 变更检测、max-workers、排除路径。
   - API：`POST /cluster/backup`；`GET /cluster/backup/{id}`；`PUT /cluster/backup/{id}`；`GET /cluster/resources`；`GET /pools`
-  - 要点：selection：all=1 + exclude、vmid=逗号列表、pool=<id>。performance=`max-workers=1,pbs-entries-max=…`、fleecing=`enabled=1,storage=local-lvm`、prune-backups=`keep-last=..`、notes-template。
+  - 要点：selection：all=1 + exclude、vmid=逗号列表、pool=<id>。performance=`max-workers=1,pbs-entries-max=…`、fleecing=`enabled=1,storage=local-lvm`、prune-backups=`keep-last=..`、notes-template（变量 {{cluster}} {{guestname}} {{node}} {{vmid}}，{{uid}} 需 pve-manager ≥ 9.2.33）。notification-mode=none（不发送通知，pve-manager ≥ 9.2.27，`backupNotificationNone`）。
 - **删除备份任务** · `backup-jobs/backup-job-remove` · P2
   - API：`DELETE /cluster/backup/{id}`
 - **立即运行** · `backup-jobs/backup-job-run` · P2
@@ -331,13 +335,13 @@
 ### 2.8 Permissions：Users / API Tokens / Two Factor / Groups
 
 - **用户** · `access-users/users` · P3
-  - 用户操作：列表（用户、realm、名字、邮箱、启用、过期、TFA 锁定、组、注释）；添加/编辑（密码仅 pve 域、组、过期、启用、名/姓/邮箱、key IDs）、删除、改密码、查看权限、解锁 TFA。
+  - 用户操作：列表（用户、realm、名字、邮箱、启用、过期、TFA 锁定、组、注释）；添加/编辑（密码仅 pve 域、组、过期、启用、名/姓/邮箱；旧版 key IDs 只读显示）、删除、改密码、查看权限、解锁 TFA。
   - API：`GET /access/users`；`POST /access/users`；`GET /access/users/{userid}`；`PUT /access/users/{userid}`；`DELETE /access/users/{userid}`；`PUT /access/password`；`PUT /access/users/{userid}/unlock-tfa`；`GET /access/users/{userid}/tfa`；`GET /access`；`GET /access/permissions`
-  - 要点：列表参数 full=1（带 tokens、groups、tfa-locked-until）、enabled。expire 为 epoch 秒，0 永不过期。
+  - 要点：列表参数 full=1（带 tokens、groups、tfa-locked-until）、enabled。expire 为 epoch 秒，0 永不过期。keys 只在旧值（不是 x / x!oath 等标记）时只读显示，不再提交（pve-manager 9.2.31）。libpve-access-control ≥ 9.2.4（`rootPamOnly`）：root@pam 不能删除；只有 root@pam 本人（不含它的令牌）能编辑 root@pam、改它的密码和组成员、解锁它的 TFA、管理它的令牌，其他人看不到这些操作。
 - **API Token** · `access-users/tokens` · P3
   - 用户操作：列出所有用户的 token（过期、权限分离、注释），新建（显示一次 secret，可复制）、编辑、重新生成 secret（9.x）、删除、查看 token 权限。
-  - API：`GET /access/users`；`GET /access/users/{userid}/token`；`POST /access/users/{userid}/token/{tokenid}`；`GET /access/users/{userid}/token/{tokenid}`；`PUT /access/users/{userid}/token/{tokenid}`；`DELETE /access/users/{userid}/token/{tokenid}`
-  - 要点：POST 返回 full-tokenid 和 value（只此一次）。PUT regenerate=1 返回新 value。privsep=1 时 token 需单独 ACL。
+  - API：`GET /access/users`；`GET /access/users/{userid}/token`；`POST /access/users/{userid}/token/{tokenid}`；`GET /access/users/{userid}/token/{tokenid}`；`PUT /access/users/{userid}/token/{tokenid}`；`DELETE /access/users/{userid}/token/{tokenid}`；`GET /cluster/options`（token-policy）
+  - 要点：POST 返回 full-tokenid 和 value（只此一次）。PUT regenerate=1 返回新 value。privsep=1 时 token 需单独 ACL。编辑时日期没变就不发 expire，保留原来的精确过期时间。令牌策略（≥ 9.2.31，`tokenPolicy`，打开对话框前重新读取）：要求并预填合规的过期日期、限制可选的最晚日期、锁定权限分离；最长有效期内没有可选的午夜（不足一天）时改填有效期秒数；不允许延长时以当前过期时间为上限，策略允许时可勾选“重新生成密钥”来延长（PUT 带 regenerate=1，显示新密钥）。
 - **两步验证（全部用户）** · `access-users/tfa-admin` · P3
   - 用户操作：列出所有用户的 TFA 条目（类型、描述、创建时间、启用），添加/编辑/删除（管理员）、查看锁定状态。
   - API：`GET /access/tfa`；`GET /access/tfa/{userid}`；`POST /access/tfa/{userid}`；`GET /access/tfa/{userid}/{id}`；`PUT /access/tfa/{userid}/{id}`；`DELETE /access/tfa/{userid}/{id}`
@@ -371,7 +375,7 @@
 - **资源池管理** · `access-control/pools-admin` · P3
   - 用户操作：池列表（支持嵌套 a/b）、创建（ID、注释）、编辑注释、删除（需为空）。
   - API：`GET /pools`；`POST /pools`；`PUT /pools`；`DELETE /pools`；`GET /pools/{poolid}`；`PUT /pools/{poolid}`；`DELETE /pools/{poolid}`
-  - 要点：新接口用 query 参数 poolid；/pools/{poolid} 为废弃接口（仅兼容）。
+  - 要点：新接口用 query 参数 poolid；/pools/{poolid} 为废弃接口（仅兼容）。SDN VNet 成员（pve-manager ≥ 9.2.34，`poolNetworkMembers`；所有节点都要 ≥ 9.2.34，API 会检查）：GET /pools?poolid= 的成员 type=network、network-type=vnet、network=`vnet/<zone>/<vnet>[/<tag>|/*]`、text；PUT network=… 添加（无标签 / 单个标签 / 所有标签，标签需 VLAN 感知的 VNet，`/*` 需要 Permissions.Modify 或可传播的 SDN.Allocate），加 delete=1 移除。资源池页“网络”分组列出 VNet。
 - **VNC ticket 校验（内部）** · `access-control/vnc-ticket` · P3
   - 用户操作：第三方代理校验 vncticket 用，UI 不用。
   - API：`POST /access/vncticket`
@@ -714,7 +718,7 @@
 - **Ceph 安装向导** · `ceph/ceph-install` · P3
   - 用户操作：选择 Ceph 版本（squid/…）与仓库（enterprise/no-subscription/test），Shell 中安装，然后初始化配置（public/cluster 网络、副本数、最小副本数）并创建首个 Monitor。
   - API：`GET /nodes/{node}/ceph/releases`；`POST /nodes/{node}/termproxy`；`POST /nodes/{node}/ceph/init`；`POST /nodes/{node}/ceph/mon/{monid}`
-  - 要点：termproxy cmd=ceph_install、cmd-opts 版本与仓库（NUL 分隔）；init 参数 network、cluster-network、size、min_size、pg_bits、disable_cephx。
+  - 要点：termproxy cmd=ceph_install、cmd-opts 版本与仓库（NUL 分隔）；init 参数 network、cluster-network、size、min_size、pg_bits、disable_cephx。releases 的 `is-default` 自 pve-manager 9.2.35（`cephDefaultRelease`）起就是 `pveceph install` 不指定版本时装的版本（集群里已运行的最新版本，否则新装的默认 Tentacle；21.2 Umbrella 需手动选择），预选它；更早的节点先选集群已运行的版本。
 - **Ceph 状态（节点）** · `ceph/ceph-node-status` · P3
   - 用户操作：同数据中心 Ceph 状态，节点视角。
   - API：`GET /nodes/{node}/ceph/status`；`GET /nodes/{node}/ceph`
@@ -729,14 +733,14 @@
 - **OSD** · `ceph/ceph-osd` · P3
   - 用户操作：OSD 树（主机/OSD、设备类、状态 up/down in/out、使用率、延迟、版本、PG 数），创建（磁盘、DB/WAL 盘与大小、加密、设备类、每盘 OSD 数），In/Out，Start/Stop/Restart，Scrub/Deep Scrub，销毁（可清理），OSD 详情（元数据、LV 信息），全局 flags 设置。
   - API：`GET /nodes/{node}/ceph/osd`；`POST /nodes/{node}/ceph/osd`；`DELETE /nodes/{node}/ceph/osd/{osdid}`；`GET /nodes/{node}/ceph/osd/{osdid}`；`GET /nodes/{node}/ceph/osd/{osdid}/metadata`；`GET /nodes/{node}/ceph/osd/{osdid}/lv-info`；`POST /nodes/{node}/ceph/osd/{osdid}/in`；`POST /nodes/{node}/ceph/osd/{osdid}/out`；`POST /nodes/{node}/ceph/osd/{osdid}/scrub`；`GET /nodes/{node}/disks/list`
-  - 要点：创建参数 dev、db_dev、db_dev_size、wal_dev、wal_dev_size、encrypted、crush-device-class、osds-per-device。lv-info 参数 type=block|db|wal。
+  - 要点：创建参数 dev、db_dev、db_dev_size、wal_dev、wal_dev_size、encrypted、crush-device-class、osds-per-device。lv-info 参数 type=block|db|wal。创建任务成功后 5 秒和 15 秒再各刷新一次 OSD 树（服务启动后才进 CRUSH map）。销毁 Monitor 不做额外限制（9.2.36 起也能销毁从未进入法定人数的 Monitor）。
 - **CephFS 与 MDS** · `ceph/ceph-fs` · P3
   - 用户操作：列出 CephFS、创建（名称、PG 数、自动添加存储）、删除（可删池与存储）；MDS 列表、创建（hotstandby）、销毁、启停。
   - API：`GET /nodes/{node}/ceph/fs`；`POST /nodes/{node}/ceph/fs/{name}`；`DELETE /nodes/{node}/ceph/fs/{name}`；`GET /nodes/{node}/ceph/mds`；`POST /nodes/{node}/ceph/mds/{name}`；`DELETE /nodes/{node}/ceph/mds/{name}`
 - **Ceph 池** · `ceph/ceph-pools` · P3
   - 用户操作：池列表（size/min_size、PG、自动伸缩、CRUSH 规则、使用率、application），创建/编辑（副本或纠删码、target size/ratio、pg_num_min、添加存储），删除（可删存储/EC profile），池状态。
   - API：`GET /nodes/{node}/ceph/pool`；`POST /nodes/{node}/ceph/pool`；`GET /nodes/{node}/ceph/pool/{name}`；`PUT /nodes/{node}/ceph/pool/{name}`；`DELETE /nodes/{node}/ceph/pool/{name}`；`GET /nodes/{node}/ceph/pool/{name}/status`；`GET /nodes/{node}/ceph/rules`
-  - 要点：erasure-coding=`k=2,m=1,device-class=…`。
+  - 要点：erasure-coding=`k=2,m=1,device-class=…`。编辑时最小副本数（min_size）不能留空。
 - **Ceph 日志** · `ceph/ceph-log` · P3
   - 用户操作：节点 Ceph 集群日志。
   - API：`GET /nodes/{node}/ceph/log`
@@ -962,7 +966,7 @@
 - **立即备份** · `guest-snapshots-backup/vm-backup-now` · P1
   - 用户操作：选择存储、模式（snapshot/suspend/stop）、压缩（zstd/lzo/gzip/none）、通知方式、受保护、备注模板（{{guestname}} 等变量）、PBS 变更检测模式（CT）。
   - API：`GET /nodes/{node}/vzdump/defaults`；`POST /nodes/{node}/vzdump`
-  - 要点：POST 参数 vmid、storage、mode、compress、remove（按保留策略清理，默认 1）、notes-template（换行需转义为 \n）、protected、notification-mode=auto|legacy-sendmail|notification-system、mailto、pbs-change-detection-mode=legacy|data|metadata。defaults?storage= 返回该存储的默认值（prune-backups 等）。返回 UPID。
+  - 要点：POST 参数 vmid、storage、mode、compress、remove（按保留策略清理，默认 1）、notes-template（换行需转义为 \n）、protected、notification-mode=auto|legacy-sendmail|notification-system|none（none ≥ 9.2.27）、mailto、pbs-change-detection-mode=legacy|data|metadata。defaults?storage= 返回该存储的默认值（prune-backups 等）。返回 UPID。
 - **从备份恢复 VM** · `guest-snapshots-backup/vm-restore` · P1
   - 用户操作：覆盖当前 VM 或恢复为新 VMID：选目标存储、限速、唯一化（新 MAC 等）、恢复后启动、实时恢复（PBS）、覆盖名称/内存/CPU、加入 HA。
   - API：`POST /nodes/{node}/qemu`；`GET /nodes/{node}/vzdump/extractconfig`；`GET /cluster/nextid`
@@ -1017,7 +1021,7 @@
 - **创建 VM：常规** · `guest-create/vm-create-general` · P1
   - 用户操作：节点、VMID（自动建议）、名称、资源池、开机自启、启动顺序/延时、标签、加入 HA。
   - API：`GET /cluster/nextid`；`GET /pools`；`GET /nodes`
-  - 要点：nextid 返回下一个可用 VMID（遵守数据中心 next-id 范围）；传 vmid 参数可校验是否可用（不可用返回 400）。
+  - 要点：nextid 返回下一个可用 VMID（遵守数据中心 next-id 范围）；传 vmid 参数可校验是否可用（不可用返回 400，errors.vmid 给出原因：已被使用；next-id enforce 时还有超出范围、以前用过）。VmidInput 显示这个原因（已知的译成中文）。
 - **创建 VM：操作系统** · `guest-create/vm-create-os` · P1
   - 用户操作：选择 ISO（存储+文件）/物理光驱/无介质，客户机 OS 类型与版本；Windows 可额外挂 VirtIO 驱动 ISO。
   - API：`GET /nodes/{node}/storage`；`GET /nodes/{node}/storage/{storage}/content`

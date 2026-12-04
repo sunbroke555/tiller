@@ -2827,6 +2827,14 @@
           ]
         },
         {
+          "id": "dc-token-policy",
+          "title": "API 令牌策略",
+          "endpoints": [
+            "GET /cluster/options",
+            "PUT /cluster/options"
+          ]
+        },
+        {
           "id": "dc-support",
           "title": "Support",
           "endpoints": [
