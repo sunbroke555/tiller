@@ -4,6 +4,7 @@
 
 import type { Params } from '@/api/client'
 import type { LocalDisk, MigratePrecondition } from '@/api/guest-lifecycle'
+import { PVE_FEATURES, featureSupport } from '@/api/pve-features'
 import type { GuestResource, GuestType } from '@/api/types'
 
 // ---------------------------------------------------------------- migrate
@@ -22,6 +23,11 @@ export interface MigrateForm {
   timeout?: number
   /** KiB/s, empty = default. */
   bwlimit?: number
+  /**
+   * Skip the check whether the target can parse the config (skip-config-check,
+   * qemu-server 9.2.19 / pve-container 6.1.24+). Only set where supported.
+   */
+  skipConfigCheck?: boolean
 }
 
 /** Local disks that really move (not CD-ROMs, not shared, not unused/vmstate leftovers that PVE skips). */
@@ -46,6 +52,7 @@ export function migrateParams(type: GuestType, f: MigrateForm, pre: MigratePreco
     if (f.targetStorage) params['target-storage'] = f.targetStorage
   }
   if (f.bwlimit !== undefined) params.bwlimit = f.bwlimit
+  if (f.skipConfigCheck) params['skip-config-check'] = 1
   return params
 }
 
@@ -55,18 +62,64 @@ export function blockingResources(pre: MigratePrecondition | undefined): string[
   return (pre?.local_resources ?? []).filter((r) => !(r in mapped))
 }
 
-/** Reasons a target node is not allowed, in Chinese. */
+/** Text for a node refused because it would drop the guest identity. */
+export function identityUnsupportedText(u: { version?: string | undefined; 'required-version'?: string | undefined }): string {
+  return `目标节点运行 PVE ${u.version ?? '旧版本'}，保留客户机标识需要 ${u['required-version'] ?? PVE_FEATURES.guestIdentity.min} 或更新版本，请先升级目标节点。`
+}
+
+/**
+ * Reasons a target node is not allowed, in Chinese. Missing storages only
+ * count for a stopped guest (a running VM moves its disks live), like the
+ * official migrate window.
+ */
 export function targetProblems(pre: MigratePrecondition | undefined, target: string | undefined): string[] {
   if (!pre || !target) return []
   const out: string[] = []
   const na = pre.not_allowed_nodes?.[target]
-  if (na?.unavailable_storages?.length) out.push(`目标节点缺少存储：${na.unavailable_storages.join(', ')}`)
+  const running = !!pre.running
+  if (na?.unavailable_storages?.length && !running) out.push(`目标节点缺少存储：${na.unavailable_storages.join(', ')}`)
   if (na?.['unavailable-resources']?.length) out.push(`目标节点缺少映射资源：${na['unavailable-resources'].join(', ')}`)
   for (const b of na?.['blocking-ha-resources'] ?? []) {
     out.push(`HA 资源 ${b.sid} 阻止迁移${b.cause === 'resource-affinity' ? '（资源亲和规则）' : ''}`)
   }
+  const identity = na?.['guest-identity-unsupported']
+  if (identity) out.push(identityUnsupportedText(identity))
   if (!pre.running && pre.allowed_nodes && !pre.allowed_nodes.includes(target) && !na) {
     out.push('目标节点不满足迁移条件')
+  }
+  return out
+}
+
+/** Every node the precondition check refuses, with its reasons (for the target picker). */
+export function blockedTargets(pre: MigratePrecondition | undefined): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  for (const node of Object.keys(pre?.not_allowed_nodes ?? {})) {
+    const problems = targetProblems(pre, node)
+    if (problems.length) out[node] = problems
+  }
+  return out
+}
+
+/**
+ * Bulk migration (pve-manager 9.2.33+) refuses a target that would drop the
+ * guest identity once for all guests, when any source node keeps identities.
+ * `versions` maps nodes to their pve-manager version (unknown = missing).
+ * Returns the refusal text, or null.
+ */
+export function bulkIdentityProblem(target: string | undefined, sources: readonly string[], versions: Record<string, string>): string | null {
+  if (!target) return null
+  const targetVersion = versions[target]
+  if (featureSupport('guestIdentity', targetVersion) !== 'unsupported') return null
+  const srcKeeps = sources.some((n) => n !== target && featureSupport('guestIdentity', versions[n]) === 'supported')
+  return srcKeeps ? identityUnsupportedText({ version: targetVersion, 'required-version': PVE_FEATURES.guestIdentity.min }) : null
+}
+
+/** Nodes a bulk migration from `sources` cannot go to, with the reason. */
+export function bulkBlockedTargets(nodes: readonly string[], sources: readonly string[], versions: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const n of nodes) {
+    const p = bulkIdentityProblem(n, sources, versions)
+    if (p) out[n] = p
   }
   return out
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowRight, Loader2 } from 'lucide-react'
 
 import { migrateGuest, useMigratePrecondition } from '@/api/guest-lifecycle'
+import { usePveFeature } from '@/api/pve-features'
 import { useClusterResources } from '@/api/queries'
 import { isNode } from '@/api/types'
 import {
@@ -21,7 +22,7 @@ import { errorMessage } from '@/lib/errors'
 import { formatBytes } from '@/lib/format'
 
 import { Notice } from './notes'
-import { blockingResources, migrateParams, movableLocalDisks, targetProblems } from './params'
+import { blockedTargets, blockingResources, migrateParams, movableLocalDisks, targetProblems } from './params'
 
 /** Migrate a VM (online/offline) or CT (restart mode) to another node, with the precondition checks. */
 export default function MigrateDialog({ ctx, open, onOpenChange }: ActionDialogProps<GuestActionContext>) {
@@ -34,6 +35,9 @@ export default function MigrateDialog({ ctx, open, onOpenChange }: ActionDialogP
   const [conntrack, setConntrack] = useState(true)
   const [timeout, setTimeoutValue] = useState<number | undefined>()
   const [bwlimit, setBwlimit] = useState<number | undefined>()
+  const [configCheck, setConfigCheck] = useState(true)
+  // skip-config-check: qemu-server 9.2.19 / pve-container 6.1.24 on the source node.
+  const configCheckSupport = usePveFeature(qemu ? 'qemuMigrateConfigCheck' : 'lxcMigrateConfigCheck', node)
 
   useEffect(() => {
     if (open) {
@@ -42,6 +46,7 @@ export default function MigrateDialog({ ctx, open, onOpenChange }: ActionDialogP
       setForce(false)
       setTimeoutValue(undefined)
       setBwlimit(undefined)
+      setConfigCheck(true)
     }
   }, [open])
 
@@ -49,7 +54,8 @@ export default function MigrateDialog({ ctx, open, onOpenChange }: ActionDialogP
     enabled: open,
     select: (all) => all.filter(isNode).filter((n) => n.node !== node && n.status === 'online').map((n) => n.node),
   })
-  const pre = useMigratePrecondition(node, type, vmid, target, { enabled: open })
+  // Re-checked for every target; the per-node reasons stay visible while it loads.
+  const pre = useMigratePrecondition(node, type, vmid, target, { enabled: open, placeholderData: (prev) => prev })
   const running = !!pre.data?.running || guest.status === 'running'
   useEffect(() => {
     setOnline(running)
@@ -58,6 +64,7 @@ export default function MigrateDialog({ ctx, open, onOpenChange }: ActionDialogP
   const disks = movableLocalDisks(pre.data)
   const blocking = blockingResources(pre.data)
   const problems = targetProblems(pre.data, target)
+  const blocked = Object.fromEntries(Object.entries(blockedTargets(pre.data)).map(([n, reasons]) => [n, reasons.join('；')]))
   const dependentHa = pre.data?.['dependent-ha-resources'] ?? []
   const noTarget = otherNodes !== undefined && otherNodes.length === 0
   const blockedByResources = qemu && blocking.length > 0 && (running || !force)
@@ -69,7 +76,20 @@ export default function MigrateDialog({ ctx, open, onOpenChange }: ActionDialogP
         node,
         type,
         vmid,
-        migrateParams(type, { target: target!, online: running && online, targetStorage, force, conntrack, timeout, bwlimit }, pre.data),
+        migrateParams(
+          type,
+          {
+            target: target!,
+            online: running && online,
+            targetStorage,
+            force,
+            conntrack,
+            timeout,
+            bwlimit,
+            skipConfigCheck: configCheckSupport === 'supported' && !configCheck,
+          },
+          pre.data,
+        ),
       ),
       { title: `迁移 ${name} 到 ${target}` },
     )
@@ -106,7 +126,7 @@ export default function MigrateDialog({ ctx, open, onOpenChange }: ActionDialogP
           </FormField>
           <ArrowRight className="mx-auto hidden size-4 text-muted-foreground sm:mb-3 sm:block" aria-hidden />
           <FormField label="目标节点" name="target" required>
-            <NodeSelect value={target} onValueChange={setTarget} exclude={[node]} />
+            <NodeSelect value={target} onValueChange={setTarget} exclude={[node]} blocked={blocked} />
           </FormField>
         </div>
       )}
@@ -180,7 +200,16 @@ export default function MigrateDialog({ ctx, open, onOpenChange }: ActionDialogP
               onCheckedChange={setConntrack}
             />
           )}
-          <FormSection collapsible title="高级选项">
+          <FormSection collapsible title="高级选项" defaultOpen={!configCheck}>
+            {configCheckSupport === 'supported' && (
+              <CheckboxField
+                label="配置检查"
+                description="迁移前确认目标节点能解析这台客户机的配置。关闭后，版本较旧的目标可能会丢掉它不认识的配置项。"
+                checked={configCheck}
+                onCheckedChange={setConfigCheck}
+              />
+            )}
+            {!configCheck && <Notice tone="warn" title="不检查配置：目标节点不认识的选项会被丢弃" />}
             <FormField label="带宽限制" hint="留空使用数据中心或存储的默认限制。" name="bwlimit">
               <NumberInput value={bwlimit} onChange={setBwlimit} min={0} unit="KiB/s" placeholder="默认" />
             </FormField>

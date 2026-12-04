@@ -4,8 +4,11 @@ import { normalizeMigratePrecondition } from '@/api/guest-lifecycle'
 
 import { guestLifecycleActions } from './actions'
 import {
+  blockedTargets,
   blockingResources,
+  bulkBlockedTargets,
   bulkCandidate,
+  bulkIdentityProblem,
   cloneParams,
   clusterBulkParams,
   destroyParams,
@@ -223,5 +226,62 @@ describe('normalizeMigratePrecondition', () => {
     const pre = normalizeMigratePrecondition({ running: 0, allowed_nodes: ['pve3'], not_allowed_nodes: {} })
     expect(pre.allowed_nodes).toEqual(['pve3'])
     expect(targetProblems(pre, 'pve2')).toEqual(['目标节点不满足迁移条件'])
+  })
+})
+
+describe('migration on PVE 9.2.26+', () => {
+  it('sends skip-config-check only when the check is turned off', () => {
+    expect(migrateParams('qemu', { target: 'pve2', online: false, skipConfigCheck: true }, undefined)).toEqual({ target: 'pve2', 'skip-config-check': 1 })
+    expect(migrateParams('lxc', { target: 'pve2', online: true, skipConfigCheck: true }, undefined)).toEqual({ target: 'pve2', restart: 1, 'skip-config-check': 1 })
+    expect(migrateParams('qemu', { target: 'pve2', online: false, skipConfigCheck: false }, undefined)).not.toHaveProperty('skip-config-check')
+  })
+
+  // GET /nodes/pve1/qemu/100/migrate of qemu-server 9.2.23: reasons per node.
+  const pre = normalizeMigratePrecondition({
+    running: 0,
+    allowed_nodes: ['pve3'],
+    not_allowed_nodes: {
+      pve2: { 'guest-identity-unsupported': { version: '9.2.25', 'required-version': '9.2.33' } },
+      pve4: { unavailable_storages: ['tank'], 'unavailable-resources': ['hostpci0'] },
+    },
+    local_disks: [],
+    local_resources: [],
+  })
+
+  it('explains a target that would drop the guest identity', () => {
+    expect(targetProblems(pre, 'pve2')).toEqual(['目标节点运行 PVE 9.2.25，保留客户机标识需要 9.2.33 或更新版本，请先升级目标节点。'])
+    expect(targetProblems(pre, 'pve3')).toEqual([])
+  })
+
+  it('lists the reasons of every refused node', () => {
+    expect(blockedTargets(pre)).toEqual({
+      pve2: ['目标节点运行 PVE 9.2.25，保留客户机标识需要 9.2.33 或更新版本，请先升级目标节点。'],
+      pve4: ['目标节点缺少存储：tank', '目标节点缺少映射资源：hostpci0'],
+    })
+    // A running VM moves its disks live: missing storages are no reason then.
+    expect(targetProblems({ ...pre, running: 1 }, 'pve4')).toEqual(['目标节点缺少映射资源：hostpci0'])
+  })
+
+  it('reads the lxc spelling', () => {
+    const ct = normalizeMigratePrecondition({
+      running: 1,
+      'allowed-nodes': [],
+      'not-allowed-nodes': { pve2: { 'guest-identity-unsupported': { version: '9.2.20', 'required-version': '9.2.33' } } },
+    })
+    expect(Object.keys(blockedTargets(ct))).toEqual(['pve2'])
+  })
+
+  it('bulk migration refuses old targets when a source keeps identities', () => {
+    const versions = { pve1: '9.3.1', pve2: '9.2.25', pve3: '9.2.33', old: '9.2.20' }
+    expect(bulkIdentityProblem('pve2', ['pve1'], versions)).toContain('9.2.25')
+    expect(bulkIdentityProblem('pve3', ['pve1'], versions)).toBeNull()
+    // Old sources do not check the target.
+    expect(bulkIdentityProblem('pve2', ['old'], versions)).toBeNull()
+    // Unknown target version: let PVE decide.
+    expect(bulkIdentityProblem('pve9', ['pve1'], versions)).toBeNull()
+    expect(bulkBlockedTargets(['pve1', 'pve2', 'pve3', 'old'], ['pve1'], versions)).toEqual({
+      pve2: expect.stringContaining('9.2.25'),
+      old: expect.stringContaining('9.2.20'),
+    })
   })
 })
