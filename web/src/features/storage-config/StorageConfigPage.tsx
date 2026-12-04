@@ -5,12 +5,13 @@
 
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { CircleSlash, Ellipsis, FolderOpen, HardDrive, Pencil, Plus, Power, PowerOff, RefreshCw, Share2, Trash2 } from 'lucide-react'
+import { CircleSlash, CornerDownRight, Ellipsis, FolderOpen, HardDrive, Pencil, Plus, Power, PowerOff, RefreshCw, Share2, Trash2 } from 'lucide-react'
 
 import { p, put } from '@/api/client'
 import { usePermissions } from '@/api/permissions'
+import { usePveFeature } from '@/api/pve-features'
 import { useClusterResources } from '@/api/queries'
-import { deleteStorage, isStorageType, useStorageDefs, type StorageDef, type StorageType } from '@/api/storage-config'
+import { deleteStorage, isStorageType, useStorageDefs, useStoragePlugins, type StorageDef, type StoragePluginMetadata } from '@/api/storage-config'
 import { isStorage } from '@/api/types'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { EmptyState } from '@/components/EmptyState'
@@ -28,12 +29,13 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { STORAGE_CONTENT_LABEL, storageContents } from '@/features/storage/types'
 import { storageTypeLabel } from '@/features/storage-browser/labels'
 import { storagePath } from '@/lib/resources'
 import { cn } from '@/lib/utils'
 
-import { ALL_CONTENTS, retentionSummary, storageLocation, toggleParams } from './model'
+import { CustomStorageDialog } from './CustomStorageDialog'
+import { baseStorageOf, CONTENT_VALUE_LABEL, contentSummary, nestStorages, retentionSummary, storageLocation, toggleParams } from './model'
+import { pluginLabel } from './plugin-model'
 import { PbsKeyDialog } from './PbsKeyDialog'
 import { StorageEditDialog } from './StorageEditDialog'
 import { TypeIcon } from './TypeIcon'
@@ -41,7 +43,7 @@ import { TypePickerDialog } from './TypePickerDialog'
 
 type Dialog =
   | { kind: 'pick' }
-  | { kind: 'edit'; type: StorageType; storage?: string }
+  | { kind: 'edit'; type: string; storage?: string }
   | { kind: 'remove' | 'disable'; def: StorageDef }
   | { kind: 'key'; storage: string; key: string }
   | null
@@ -54,6 +56,14 @@ export default function StorageConfigPage() {
     select: (all) => all.filter(isStorage).map((s) => ({ node: s.node, storage: s.storage })),
   })
   const [filter, setFilter] = useState('all')
+  const pluginSupport = usePveFeature('storagePluginSchemas')
+  const plugins = useStoragePlugins('custom', { enabled: pluginSupport !== 'unsupported' })
+  const pluginMeta = useMemo(() => new Map((plugins.data ?? []).map((m) => [m.type, m])), [plugins.data])
+  const nvmeofSupport = usePveFeature('nvmeof')
+  const hiddenTypes = useMemo(() => new Set(nvmeofSupport === 'unsupported' ? ['nvmeof'] : []), [nvmeofSupport])
+  const removeDigest = usePveFeature('storageRemoveDigest') === 'supported'
+  const typeLabel = (t: string) => (pluginMeta.has(t) ? pluginLabel(pluginMeta.get(t), t) : storageTypeLabel(t))
+  const editable = (t: string) => isStorageType(t) || pluginMeta.has(t)
   const [dialog, setDialog] = useState<Dialog>(null)
   // Keep the last dialog mounted while it animates out.
   const [last, setLast] = useState<Dialog>(null)
@@ -65,7 +75,8 @@ export default function StorageConfigPage() {
 
   const all = defs.data ?? []
   const types = useMemo(() => [...new Set(all.map((d) => d.type))].sort((a, b) => storageTypeLabel(a).localeCompare(storageTypeLabel(b))), [all])
-  const shown = filter === 'all' || !types.includes(filter) ? all : all.filter((d) => d.type === filter)
+  // LVM storages right below their base storage (also when filtered, if the base is shown).
+  const shown = nestStorages(filter === 'all' || !types.includes(filter) ? all : all.filter((d) => d.type === filter))
   const nodesOf = (id: string) => (placements ?? []).filter((s) => s.storage === id).map((s) => s.node).sort()
 
   const toggle = (def: StorageDef, enable: boolean) =>
@@ -125,7 +136,7 @@ export default function StorageConfigPage() {
               </ToggleGroupItem>
               {types.map((t) => (
                 <ToggleGroupItem key={t} value={t} className="px-3 text-xs whitespace-nowrap pointer-coarse:h-9">
-                  {storageTypeLabel(t)}
+                  {typeLabel(t)}
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
@@ -156,13 +167,16 @@ export default function StorageConfigPage() {
           />
         ) : (
           <ul aria-label="存储列表" className="divide-y divide-border/60">
-            {shown.map((def) => (
+            {shown.map(({ def, child }) => (
               <StorageRow
                 key={def.storage}
                 def={def}
+                child={child}
+                typeLabel={typeLabel(def.type)}
+                editable={editable(def.type)}
                 nodes={nodesOf(def.storage)}
                 canEdit={perms.can({ privs: 'Datastore.Allocate' }, { kind: 'storage', storage: def.storage })}
-                onEdit={() => isStorageType(def.type) && setDialog({ kind: 'edit', type: def.type, storage: def.storage })}
+                onEdit={() => editable(def.type) && setDialog({ kind: 'edit', type: def.type, storage: def.storage })}
                 onToggle={(enable) =>
                   enable
                     ? fireTask(put(p`/storage/${def.storage}`, toggleParams(def, true)), {
@@ -183,9 +197,20 @@ export default function StorageConfigPage() {
           open={dialog === last}
           onOpenChange={close}
           onPick={(type) => setDialog({ kind: 'edit', type })}
+          hidden={hiddenTypes}
+          plugins={plugins.data}
+          pluginsLoading={pluginSupport !== 'unsupported' && plugins.isPending && plugins.fetchStatus !== 'idle'}
         />
       )}
-      {last?.kind === 'edit' && (
+      {last?.kind === 'edit' && !isStorageType(last.type) && pluginMeta.get(last.type) && (
+        <CustomStorageDialog
+          open={dialog === last}
+          onOpenChange={close}
+          meta={pluginMeta.get(last.type) as StoragePluginMetadata}
+          storageId={last.storage}
+        />
+      )}
+      {last?.kind === 'edit' && isStorageType(last.type) && (
         <StorageEditDialog
           open={dialog === last}
           onOpenChange={close}
@@ -208,7 +233,8 @@ export default function StorageConfigPage() {
           confirmLabel="删除"
           typeToConfirm={last.def.storage}
           onConfirm={() =>
-            runTask(deleteStorage(last.def.storage), {
+            // The list's digest: refuses the removal if storage.cfg changed meanwhile (newer PVE only).
+            runTask(deleteStorage(last.def.storage, removeDigest ? last.def.digest : undefined), {
               title: `删除存储 ${last.def.storage}`,
               syncSuccessMessage: `已删除存储 ${last.def.storage}`,
             })
@@ -233,6 +259,9 @@ export default function StorageConfigPage() {
 
 function StorageRow({
   def,
+  child,
+  typeLabel,
+  editable: typeEditable,
   nodes,
   canEdit,
   onEdit,
@@ -240,6 +269,11 @@ function StorageRow({
   onRemove,
 }: {
   def: StorageDef
+  /** Shown below its base storage (LVM on an iSCSI / NVMe-oF storage). */
+  child: boolean
+  typeLabel: string
+  /** Tiller has a dialog for the type (built-in, or a plugin with a schema). */
+  editable: boolean
   /** Nodes where the storage shows up (for the browser links). */
   nodes: string[]
   canEdit: boolean
@@ -249,19 +283,23 @@ function StorageRow({
 }) {
   const disabled = def.disable === 1
   const shared = def.shared === 1
-  const editable = canEdit && isStorageType(def.type)
-  const contents = ALL_CONTENTS.filter((c) => storageContents(def.content).includes(c))
+  const editable = canEdit && typeEditable
+  const contents = contentSummary(def.content, CONTENT_VALUE_LABEL)
   const location = storageLocation(def)
   const restricted = def.nodes ? def.nodes.split(',').filter(Boolean) : []
   const retention = retentionSummary(def['prune-backups'])
 
   const body = (
     <>
+      {child && <CornerDownRight className="-mr-1 size-4 shrink-0 text-faint" aria-hidden />}
       <TypeIcon type={def.type} className={cn(disabled && 'opacity-50')} />
       <span className="grid min-w-0 flex-1 gap-1">
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span className={cn('truncate font-medium text-foreground', disabled && 'text-muted-foreground')}>{def.storage}</span>
-          <span className="text-xs text-muted-foreground">{storageTypeLabel(def.type)}</span>
+          <span className="text-xs text-muted-foreground">
+            {typeLabel}
+            {child && <span className="max-sm:sr-only"> · 基于 {baseStorageOf(def)}</span>}
+          </span>
           {shared && (
             <span className="inline-flex items-center gap-1 rounded-full bg-info/12 px-2 py-0.5 text-[11px] text-info paper:bg-secondary paper:text-foreground/70">
               <Share2 className="size-3" aria-hidden />
@@ -279,7 +317,7 @@ function StorageRow({
         <span className="flex min-w-0 flex-wrap items-center gap-1.5">
           {contents.map((c) => (
             <span key={c} className="rounded-full bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground">
-              {STORAGE_CONTENT_LABEL[c]}
+              {c}
             </span>
           ))}
           <span className="text-[11px] text-muted-foreground">
@@ -292,7 +330,10 @@ function StorageRow({
   )
 
   return (
-    <li className="flex items-center gap-1 pr-2 transition-colors hover:bg-foreground/[0.03] lg:pr-(--card-p) paper:hover:bg-secondary/50" data-storage={def.storage}>
+    <li
+      className={cn('flex items-center gap-1 pr-2 transition-colors hover:bg-foreground/[0.03] lg:pr-(--card-p) paper:hover:bg-secondary/50', child && 'pl-4')}
+      data-storage={def.storage}
+    >
       {editable ? (
         <button
           type="button"

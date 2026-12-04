@@ -17,6 +17,7 @@ export const STORAGE_TYPE_LABEL: Record<string, string> = {
   rbd: 'Ceph RBD',
   iscsi: 'iSCSI',
   iscsidirect: 'iSCSI (libiscsi)',
+  nvmeof: 'NVMe over Fabrics',
   pbs: 'Proxmox Backup Server',
   esxi: 'ESXi',
 }

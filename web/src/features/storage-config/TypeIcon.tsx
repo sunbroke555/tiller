@@ -1,4 +1,4 @@
-import { Archive, CloudDownload, Database, Folder, HardDrive, Layers, Network, Server, type LucideIcon } from 'lucide-react'
+import { Archive, CloudDownload, Database, Folder, Layers, Network, Puzzle, Server, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
@@ -16,13 +16,14 @@ const ICON: Record<string, LucideIcon> = {
   rbd: Network,
   iscsi: Network,
   iscsidirect: Network,
+  nvmeof: Network,
   pbs: Archive,
   esxi: CloudDownload,
 }
 
-/** Small tile with the icon of a storage type. */
+/** Small tile with the icon of a storage type (unknown types: a third-party plugin). */
 export function TypeIcon({ type, className }: { type: string; className?: string }) {
-  const Icon = ICON[type] ?? HardDrive
+  const Icon = ICON[type] ?? Puzzle
   return (
     <span
       aria-hidden

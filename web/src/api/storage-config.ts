@@ -9,7 +9,11 @@ import type { PveBool } from './types'
 
 // ------------------------------------------------------------------ types
 
-/** Storage plugin types PVE 9 can create (POST /storage `type`). */
+/**
+ * Built-in storage plugin types Tiller has dialogs for (POST /storage
+ * `type`). nvmeof needs PVE ≥ 9.2.38 (gate `nvmeof`); third-party plugins
+ * come from GET /plugins/storage/plugin (gate `storagePluginSchemas`).
+ */
 export const STORAGE_TYPES = [
   'dir',
   'lvm',
@@ -22,6 +26,7 @@ export const STORAGE_TYPES = [
   'rbd',
   'iscsi',
   'iscsidirect',
+  'nvmeof',
   'zfs',
   'pbs',
   'esxi',
@@ -86,7 +91,39 @@ export interface StorageDef {
   preallocation?: string
   'snapshot-as-volume-chain'?: PveBool
   bwlimit?: string
+  /** iSCSI: multipath maps for the LUNs (libpve-storage-perl ≥ 9.1.19). */
+  'managed-multipath'?: PveBool
+  /** NVMe over Fabrics: subsystem NQN (fixed). */
+  subsysnqn?: string
+  /** NVMe over Fabrics: TCP portals, comma separated. */
+  portals?: string
+  /** NVMe over Fabrics: seconds before I/O through a reconnecting path fails (default 120). */
+  'fast-io-fail-tmo'?: number
+  /**
+   * Per-content subdirectories ("iso=isos,backup=dumps"). Older PVE returned
+   * an object, libpve-storage-perl ≥ 9.1.17 the string: use parseContentDirs.
+   */
+  'content-dirs'?: string | Record<string, string>
   [key: string]: unknown
+}
+
+/** content-dirs as a map, from either answer shape (object before 9.1.17, string since). */
+export function parseContentDirs(value: unknown): Record<string, string> {
+  if (!value) return {}
+  if (typeof value === 'object') {
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) if (v !== undefined && v !== null) out[k] = String(v)
+    return out
+  }
+  const out: Record<string, string> = {}
+  for (const part of String(value).split(/[,;]/)) {
+    const i = part.indexOf('=')
+    if (i <= 0) continue
+    const k = part.slice(0, i).trim()
+    const v = part.slice(i + 1).trim()
+    if (k && v) out[k] = v
+  }
+  return out
 }
 
 /** POST /storage and PUT /storage/{id} answer. */
@@ -133,6 +170,12 @@ export interface IscsiLun {
   volid: string
   size?: number
 }
+/** GET /nodes/{node}/scan/nvmeof: a subsystem offered by a discovery controller. */
+export interface NvmeofSubsystem {
+  subsysnqn: string
+  /** Discovered TCP portals, comma separated. */
+  portals?: string
+}
 export interface CephPool {
   pool_name: string
 }
@@ -144,6 +187,44 @@ export interface CephMon {
   addr?: string
 }
 
+// --------------------------------------------------------- plugin schema
+
+/**
+ * One property of a storage plugin (GET /plugins/storage/plugin/{type}
+ * `schema`): a JSON schema plus the options of the plugin. `optional` is the
+ * plugin's own (required properties have 0), `fixed` ones can only be set on
+ * creation, `sensitive` ones are never returned.
+ */
+export interface StoragePluginProperty {
+  type?: 'string' | 'integer' | 'number' | 'boolean' | string
+  title?: string
+  description?: string
+  default?: unknown
+  enum?: (string | number)[]
+  minimum?: number
+  maximum?: number
+  minLength?: number
+  maxLength?: number
+  pattern?: string
+  format?: unknown
+  multiline?: PveBool | boolean
+  optional?: PveBool | boolean
+  fixed?: PveBool | boolean
+  sensitive?: PveBool | boolean
+  'x-advanced'?: PveBool | boolean
+  'x-hidden'?: PveBool | boolean
+  [key: string]: unknown
+}
+
+/** GET /plugins/storage/plugin(/{type}) (pve-manager ≥ 9.2.29). */
+export interface StoragePluginMetadata {
+  type: string
+  origin: 'builtin' | 'custom'
+  'display-name'?: string
+  content: { supported: string[]; default: string[] }
+  schema: Record<string, StoragePluginProperty>
+}
+
 // ------------------------------------------------------------- query keys
 
 export const storageConfigKeys = {
@@ -151,6 +232,7 @@ export const storageConfigKeys = {
   all: ['pve', 'storage-config'] as const,
   list: () => ['pve', 'storage-config', '__list__'] as const,
   one: (storage: string) => ['pve', 'storage-config', storage] as const,
+  plugins: (origin?: string) => ['pve', 'storage-plugins', origin ?? 'all'] as const,
   scan: (node: string, kind: string, params?: Params) =>
     ['pve', 'nodes', node, 'scan', kind, JSON.stringify(params ?? {})] as const,
 }
@@ -172,6 +254,21 @@ export function useStorageDefs(options?: QueryOpts<StorageDef[]>) {
   })
 }
 
+/**
+ * Installed storage plugins (only call when the `storagePluginSchemas` gate
+ * is not "unsupported"; older PVE answers 501). `origin: 'custom'` lists the
+ * third-party plugins.
+ */
+export function useStoragePlugins(origin?: 'builtin' | 'custom', options?: QueryOpts<StoragePluginMetadata[]>) {
+  return useQuery({
+    queryKey: storageConfigKeys.plugins(origin),
+    queryFn: ({ signal }) => get<StoragePluginMetadata[]>('/plugins/storage/plugin', origin ? { origin } : undefined, { signal }),
+    staleTime: 5 * 60_000,
+    retry: false,
+    ...options,
+  })
+}
+
 export function fetchStorageDef(storage: string, signal?: AbortSignal) {
   return get<StorageDef>(p`/storage/${storage}`, undefined, { signal })
 }
@@ -186,8 +283,9 @@ export function updateStorage(storage: string, params: Params) {
   return put<StorageWriteResult | null>(p`/storage/${storage}`, params)
 }
 
-export function deleteStorage(storage: string) {
-  return del(p`/storage/${storage}`)
+/** `digest` (libpve-storage-perl ≥ 9.1.22, gate storageRemoveDigest) refuses the removal if storage.cfg changed. */
+export function deleteStorage(storage: string, digest?: string) {
+  return del(p`/storage/${storage}`, digest ? { digest } : undefined)
 }
 
 // ----------------------------------------------------------------- scans
@@ -203,6 +301,10 @@ export const scanCifs = (
 
 export const scanIscsi = (node: string, portal: string, signal?: AbortSignal) =>
   get<IscsiTarget[]>(p`/nodes/${node}/scan/iscsi`, { portal }, { signal })
+
+/** Subsystems of an NVMe/TCP discovery portal (pve-manager ≥ 9.2.38, gate nvmeof). */
+export const scanNvmeof = (node: string, portal: string, signal?: AbortSignal) =>
+  get<NvmeofSubsystem[]>(p`/nodes/${node}/scan/nvmeof`, { portal }, { signal })
 
 export const scanLvm = (node: string, signal?: AbortSignal) => get<LvmGroup[]>(p`/nodes/${node}/scan/lvm`, undefined, { signal })
 

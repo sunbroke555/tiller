@@ -82,7 +82,7 @@ export function FormField({ label, hint, error, name, required, disabled = false
   const errorId = shownError ? `${fieldId}-error` : undefined
   return (
     <FieldContext value={{ id: fieldId, descriptionId, errorId, invalid: !!shownError, disabled }}>
-      <div data-slot="form-field" className={cn('grid min-w-0 content-start gap-2', className)}>
+      <div data-slot="form-field" data-name={name} className={cn('grid min-w-0 content-start gap-2', className)}>
         {(label || labelExtra) && (
           <div className="flex min-h-5 items-center justify-between gap-2">
             {label && (

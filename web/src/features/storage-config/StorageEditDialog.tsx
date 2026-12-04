@@ -2,7 +2,7 @@
 // the type (model.ts decides which are sent), content and node restriction,
 // advanced options, backup retention and — for PBS — client encryption.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { FileUp } from 'lucide-react'
 
@@ -18,15 +18,18 @@ import {
   scanLvm,
   scanLvmThin,
   scanNfs,
+  scanNvmeof,
   scanPbs,
   scanZfs,
   storageConfigKeys,
   updateStorage,
   useStorageDefs,
+  type NvmeofSubsystem,
   type StorageDef,
   type StorageType,
   type StorageWriteResult,
 } from '@/api/storage-config'
+import { isPveApiError } from '@/api/client'
 import { usePveFeature } from '@/api/pve-features'
 import { useClusterResources } from '@/api/queries'
 import { isNode } from '@/api/types'
@@ -48,9 +51,11 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Skeleton } from '@/components/ui/skeleton'
+import { storageTypeLabel } from '@/features/storage-browser/labels'
 import { PRUNE_KEYS, PRUNE_LABEL, pruneBackupsString } from '@/features/storage-browser/volumes'
 import { useOpenSnapshot } from '@/hooks/useOpenSnapshot'
 import { formatBytes } from '@/lib/format'
+import { contentAllows } from '@/lib/storage-content'
 
 import { ContentChips, FixedList, InputWithAction, NodeChips, Notice, ScanButton } from './fields'
 import {
@@ -61,14 +66,20 @@ import {
   ISCSI_PROVIDERS,
   NFS_VERSIONS,
   nodesLocked,
+  nvmePortalsError,
+  nvmePortalValid,
+  offersVolumeTypes,
   parseHostPort,
+  portalIncomplete,
   preallocationActive,
   PREALLOCATION_OPTIONS,
   retentionSummary,
   SMB_VERSIONS,
   snapshotChainEditable,
   STORAGE_TYPE_INFO,
+  unmatchedErrorsMessage,
   updateParams,
+  usesVolumeType,
   validateForm,
   type CryptMode,
   type StorageForm,
@@ -116,8 +127,24 @@ export function StorageEditDialog({ open, onOpenChange, type, storageId, onSaved
 
   const errors = useMemo(() => (form ? validateForm(form, create) : {}), [form, create])
   const err = (k: string) => (tried ? errors[k] : undefined)
+  const body = useRef<HTMLDivElement>(null)
 
   async function submit() {
+    try {
+      await save()
+    } catch (e) {
+      // Field errors that no shown field displays (e.g. inside a collapsed
+      // section) go into the message on top (official wizard: back to General).
+      if (isPveApiError(e) && e.errors) {
+        const fields = body.current?.querySelectorAll<HTMLElement>('[data-slot=form-field][data-name]') ?? []
+        const msg = unmatchedErrorsMessage(e.message, e.errors, new Set([...fields].map((el) => el.dataset.name ?? '')))
+        if (msg) throw new Error(msg, { cause: e })
+      }
+      throw e
+    }
+  }
+
+  async function save() {
     if (!form) return
     setTried(true)
     if (Object.keys(validateForm(form, create)).length) throw new Error('请先修正标出的问题')
@@ -160,7 +187,9 @@ export function StorageEditDialog({ open, onOpenChange, type, storageId, onSaved
             <Skeleton className="h-24 rounded-lg" />
           </div>
         ) : (
-          <EditorBody form={form} set={set} create={create} def={snap} err={err} />
+          <div ref={body} className="contents">
+            <EditorBody form={form} set={set} create={create} def={snap} err={err} />
+          </div>
         )}
       </FormDialog>
     </ConfigChangedContext>
@@ -180,6 +209,13 @@ interface BodyProps {
 function EditorBody({ form, set, create, def, err }: BodyProps) {
   const info = STORAGE_TYPE_INFO[form.type]
   const scan = useScanNode(form, set)
+  // Volume types are offered in an advanced mode only (official 9.2.30), and
+  // always once the storage uses one.
+  const vtypeSupport = usePveFeature('storageVolumeTypes')
+  const [vtypeMode, setVtypeMode] = useState(false)
+  const vtypesUsed = usesVolumeType(form.content)
+  const canVtypes = offersVolumeTypes(info.contents) && (vtypeSupport === 'supported' || vtypesUsed)
+  const showVtypes = canVtypes && (vtypeMode || vtypesUsed)
   return (
     <>
       {info.preview && <Notice tone="warning">{info.preview}</Notice>}
@@ -204,8 +240,23 @@ function EditorBody({ form, set, create, def, err }: BodyProps) {
 
       <FormSection>
         {info.contents && (
-          <FormField label="内容" name="content" required error={err('content')}>
-            <ContentChips options={info.contents} value={form.content} onChange={(content) => set({ content })} />
+          <FormField
+            label="内容"
+            name="content"
+            required
+            error={err('content')}
+            hint={showVtypes ? '“全部 VM 卷”包括磁盘和休眠、快照的内存状态；只选“VM 状态”可专门存放内存状态。' : undefined}
+          >
+            <ContentChips options={info.contents} value={form.content} onChange={(content) => set({ content })} withVolumeTypes={showVtypes} />
+            {canVtypes && (
+              <SwitchField
+                label="按卷类型细分（高级）"
+                description={vtypesUsed ? '这个存储已限制为部分卷类型' : '把存储限制为虚拟机磁盘、虚拟机状态或容器卷中的几种'}
+                checked={showVtypes}
+                disabled={vtypesUsed}
+                onCheckedChange={setVtypeMode}
+              />
+            )}
           </FormField>
         )}
         <FormField
@@ -232,9 +283,9 @@ function EditorBody({ form, set, create, def, err }: BodyProps) {
         </div>
       </FormSection>
 
-      <AdvancedSection form={form} set={set} create={create} />
+      <AdvancedSection form={form} set={set} create={create} err={err} />
       {form.type === 'pbs' && <EncryptionSection form={form} set={set} create={create} def={def} err={err} />}
-      {info.backups && <RetentionSection form={form} set={set} err={err} />}
+      {info.backups && <RetentionSection form={form} set={set} err={err} pbs={form.type === 'pbs'} />}
     </>
   )
 }
@@ -242,9 +293,9 @@ function EditorBody({ form, set, create, def, err }: BodyProps) {
 // -------------------------------------------------------------- scan node
 
 /** Types whose scans run on one node (multi-node clusters pick it). */
-const SCAN_TYPES = new Set<StorageType>(['nfs', 'cifs', 'iscsi', 'iscsidirect', 'lvm', 'lvmthin', 'zfspool', 'pbs', 'cephfs', 'rbd'])
+const SCAN_TYPES = new Set<StorageType>(['nfs', 'cifs', 'iscsi', 'iscsidirect', 'nvmeof', 'lvm', 'lvmthin', 'zfspool', 'pbs', 'cephfs', 'rbd'])
 /** Local resources: picking the scan node restricts the storage to it (official). */
-const NODE_BOUND = new Set<StorageType>(['lvm', 'lvmthin', 'zfspool', 'iscsi'])
+const NODE_BOUND = new Set<StorageType>(['lvm', 'lvmthin', 'zfspool', 'iscsi', 'nvmeof'])
 
 function useScanNode(form: StorageForm, set: SetForm) {
   const { data: nodes } = useClusterResources({
@@ -351,6 +402,8 @@ function TypeFields(props: TypeFieldsProps) {
     case 'iscsi':
     case 'iscsidirect':
       return <IscsiFields {...props} />
+    case 'nvmeof':
+      return <NvmeofFields {...props} />
     case 'zfs':
       return <ZfsIscsiFields {...props} />
     case 'cephfs':
@@ -426,31 +479,125 @@ function CifsFields({ form, set, create, err, scanNode }: TypeFieldsProps) {
   )
 }
 
-function IscsiFields({ form, set, create, err, scanNode }: TypeFieldsProps) {
+function IscsiFields({ form, set, create, def, err, scanNode }: TypeFieldsProps) {
+  const multipathSupport = usePveFeature('iscsiManagedMultipath')
+  // Older PVE rejects the key; a storage that already has it proves support.
+  const showMultipath = form.type === 'iscsi' && (multipathSupport === 'supported' || (!create && def?.['managed-multipath'] !== undefined))
+  // Spaces around a typed portal do not count; discovery waits for a complete one.
+  const portal = form.portal.trim()
+  const typing = !!portal && portalIncomplete(portal)
   return (
     <>
       {create && (
         <FormRow>
-          <TextRow label="Portal" name="portal" required value={form.portal} onChange={(portal) => set({ portal, target: '' })} err={err} placeholder="IP[:端口]" />
+          <TextRow
+            label="Portal"
+            name="portal"
+            required
+            value={form.portal}
+            // A target found through another portal must not be sent.
+            onChange={(v) => set(v.trim() === portal ? { portal: v } : { portal: v, target: '' })}
+            err={err}
+            placeholder="IP[:端口]"
+          />
           <TextRow label="Target" name="target" required value={form.target} onChange={(target) => set({ target })} err={err} placeholder="iqn.…" mono>
             <ScanButton
-              resetKey={form.portal}
-              blocked={!form.portal.trim() ? '先填写 Portal' : !scanNode ? '没有在线节点' : null}
-              scan={async (signal) => (await scanIscsi(scanNode!, form.portal.trim(), signal)).map((x) => ({ value: x.target, description: x.portal }))}
+              // A new portal drops the results (and aborts the scan) of the old one.
+              resetKey={portal}
+              blocked={!portal ? '先填写 Portal' : typing ? 'Portal 还没有填完整' : !scanNode ? '没有在线节点' : null}
+              scan={async (signal) => (await scanIscsi(scanNode!, portal, signal)).map((x) => ({ value: x.target, description: x.portal }))}
               onPick={(target) => set({ target })}
-              emptyText="没有找到 iSCSI target"
+              emptyText="这个 Portal 没有提供 iSCSI target"
             />
           </TextRow>
         </FormRow>
       )}
       {form.type === 'iscsi' && (
-        <SwitchField
-          label="直接使用 LUN"
-          description="关闭后只作为其他存储（如 LVM）的底层，不直接存放虚拟机磁盘"
-          checked={form.luns}
-          onCheckedChange={(luns) => set({ luns })}
-        />
+        <div className="grid gap-1">
+          <SwitchField
+            label="直接使用 LUN"
+            description="关闭后只作为其他存储（如 LVM）的底层，不直接存放虚拟机磁盘"
+            checked={form.luns}
+            onCheckedChange={(luns) => set({ luns })}
+          />
+          {showMultipath && (
+            <SwitchField
+              label="多路径"
+              description="在使用这个存储的每个节点上，把每个 LUN 的多条路径合成一个设备，并纳入集群的路径健康监控"
+              checked={form.managedMultipath}
+              onCheckedChange={(managedMultipath) => set({ managedMultipath })}
+            />
+          )}
+        </div>
       )}
+      {showMultipath && !create && form.managedMultipath && def?.['managed-multipath'] !== 1 && (
+        <Notice tone="warning">已激活的逻辑卷和使用单条路径的客户机不会切换到多路径设备。依赖路径冗余前，请检查它们的设备依赖。</Notice>
+      )}
+    </>
+  )
+}
+
+function NvmeofFields({ form, set, create, err, scanNode }: TypeFieldsProps) {
+  const found = useRef<NvmeofSubsystem[]>([])
+  const discovery = form.discoveryPortal.trim()
+  // Portals are checked while they are typed, not only on submit.
+  const discoveryError = nvmePortalsError(form.discoveryPortal)
+  const portalsError = form.portals.trim() ? nvmePortalsError(form.portals, true) : null
+  return (
+    <>
+      {create && (
+        <>
+          <FormField
+            label="发现 Portal"
+            name="discovery-portal"
+            error={discoveryError ?? err('discovery-portal')}
+            hint="发现控制器的地址，不写端口时依次尝试 8009 和 4420。也可以直接填写子系统和 Portal。"
+          >
+            <InputWithAction>
+              <FieldInput
+                value={form.discoveryPortal}
+                onChange={(e) => set({ discoveryPortal: e.target.value })}
+                placeholder="10.0.0.10 或 [fd00::10]:8009"
+                autoCapitalize="off"
+                spellCheck={false}
+              />
+              <ScanButton
+                label="发现"
+                resetKey={discovery}
+                // No discovery for an invalid portal.
+                blocked={!discovery ? '先填写发现 Portal' : !nvmePortalValid(discovery) ? 'Portal 无效' : !scanNode ? '没有在线节点' : null}
+                scan={async (signal) => {
+                  const list = await scanNvmeof(scanNode!, discovery, signal)
+                  found.current = list
+                  return list.map((x) => ({ value: x.subsysnqn, description: x.portals }))
+                }}
+                onPick={(subsysnqn) => {
+                  const portals = found.current.find((x) => x.subsysnqn === subsysnqn)?.portals
+                  set(portals ? { subsysnqn, portals } : { subsysnqn })
+                }}
+                emptyText="这个 Portal 没有为本节点提供子系统"
+              />
+            </InputWithAction>
+          </FormField>
+          <TextRow label="子系统" name="subsysnqn" required value={form.subsysnqn} onChange={(subsysnqn) => set({ subsysnqn })} err={err} placeholder="nqn.…" mono />
+        </>
+      )}
+      <FormField label="Portal" name="portals" required error={portalsError ?? err('portals')} hint="子系统的 TCP Portal，多个用逗号或空格分隔；不写端口时为 4420。">
+        <FieldInput
+          value={form.portals}
+          onChange={(e) => set({ portals: e.target.value })}
+          placeholder="10.0.0.11, 10.0.0.12"
+          autoCapitalize="off"
+          spellCheck={false}
+          className="font-mono text-[13px]"
+        />
+      </FormField>
+      <SwitchField
+        label="直接使用命名空间"
+        description="关闭后只作为 LVM 的底层，不直接存放虚拟机磁盘"
+        checked={form.luns}
+        onCheckedChange={(luns) => set({ luns })}
+      />
     </>
   )
 }
@@ -477,18 +624,20 @@ function LvmFields({ form, set, create, def, err, scanNode }: TypeFieldsProps) {
   const showDiscard = discardSupport === 'supported' || (!create && def?.['on-volume-remove'] !== undefined)
   const vgs = useLocalScan('lvm', scanNode, scanLvm, create && !form.baseStorage)
   const defs = useStorageDefs({ enabled: create })
-  const iscsi = (defs.data ?? []).filter((d) => d.type === 'iscsi')
+  // iSCSI and NVMe over Fabrics storages; one that offers its namespaces as guest disks cannot be a base.
+  const bases = (defs.data ?? []).filter((d) => d.type === 'iscsi' || (d.type === 'nvmeof' && !contentAllows(d.content, 'vm-vol')))
   const luns = useLocalScan('luns', scanNode, (n, s) => listIscsiLuns(n, form.baseStorage, s), create && !!form.baseStorage, form.baseStorage)
   return (
     <>
       {create && (
         <>
-          <FormField label="底层存储" hint="在 iSCSI LUN 上新建卷组，或使用节点上已有的卷组。">
+          <FormField label="底层存储" hint="在 iSCSI LUN 或 NVMe/TCP 命名空间上新建卷组（会自动勾选“共享”），或使用节点上已有的卷组。">
             <SelectField
               value={form.baseStorage}
-              onValueChange={(v) => set({ baseStorage: v ?? '', base: '', vgname: '' })}
+              // A volume group on a SAN volume is shared (official: Shared follows the base storage).
+              onValueChange={(v) => set({ baseStorage: v ?? '', base: '', vgname: '', shared: !!v })}
               emptyOption="现有卷组"
-              options={iscsi.map((d) => ({ value: d.storage, label: `${d.storage} (iSCSI)`, description: d.target }))}
+              options={bases.map((d) => ({ value: d.storage, label: `${d.storage} (${storageTypeLabel(d.type)})`, description: d.target ?? d.subsysnqn }))}
             />
           </FormField>
           {form.baseStorage ? (
@@ -817,7 +966,7 @@ function EsxiFields({ form, set, create, err }: TypeFieldsProps) {
 
 // --------------------------------------------------------------- advanced
 
-function AdvancedSection({ form, set, create }: { form: StorageForm; set: SetForm; create: boolean }) {
+function AdvancedSection({ form, set, create, err }: Pick<BodyProps, 'form' | 'set' | 'create' | 'err'>) {
   const info = STORAGE_TYPE_INFO[form.type]
   const items: ReactNode[] = []
   if (info.preallocation) {
@@ -854,6 +1003,13 @@ function AdvancedSection({ form, set, create }: { form: StorageForm; set: SetFor
           emptyOption="默认（自动协商）"
           options={SMB_VERSIONS.map((v) => ({ value: v, label: v }))}
         />
+      </FormField>,
+    )
+  }
+  if (form.type === 'nvmeof') {
+    items.push(
+      <FormField key="fiotmo" label="I/O 失败超时（秒）" name="fast-io-fail-tmo" error={err('fast-io-fail-tmo')} hint="路径重连时多久后让 I/O 失败，只影响新连接的路径；-1 表示不超时（I/O 一直排队）。">
+        <NumberInput value={form.fastIoFailTmo} onChange={(fastIoFailTmo) => set({ fastIoFailTmo })} min={-1} placeholder="120" />
       </FormField>,
     )
   }
@@ -988,7 +1144,23 @@ function EncryptionSection({ form, set, create, def, err }: BodyProps) {
 
 // -------------------------------------------------------------- retention
 
-function RetentionSection({ form, set, err }: Pick<BodyProps, 'form' | 'set' | 'err'>) {
+type RetentionForm = Pick<StorageForm, 'keepAll' | 'keep' | 'maxProtected'>
+
+/** Backup retention (prune-backups) and the protected-backup limit; shared with plugin dialogs. */
+export function RetentionSection({
+  form,
+  set,
+  err,
+  pbs = false,
+  maxProtected = true,
+}: {
+  form: RetentionForm
+  set: (patch: Partial<RetentionForm>) => void
+  err: (key: string) => string | undefined
+  pbs?: boolean
+  /** Show max-protected-backups (custom plugins may not support it). */
+  maxProtected?: boolean
+}) {
   const summary = form.keepAll ? '全部保留' : (retentionSummary(pruneBackupsString(form.keep)) ?? '未设置')
   const anyKeep = PRUNE_KEYS.some((k) => (form.keep[k] ?? 0) > 0)
   return (
@@ -1010,15 +1182,17 @@ function RetentionSection({ form, set, err }: Pick<BodyProps, 'form' | 'set' | '
         ))}
       </FormRow>
       {!form.keepAll && !anyKeep && <p className="text-xs text-muted-foreground">不设置时，备份任务使用节点 vzdump.conf 的设置或全部保留。</p>}
-      {form.type === 'pbs' && <Notice>建议直接在 Proxmox Backup Server 上配置保留策略。</Notice>}
-      <FormField label="最多受保护备份" name="max-protected-backups" error={err('max-protected-backups')} hint="每个客户机最多可标记为受保护的备份数，-1 表示不限。">
-        <NumberInput
-          value={form.maxProtected}
-          onChange={(maxProtected) => set({ maxProtected })}
-          min={-1}
-          placeholder="默认（有 Datastore.Allocate 权限时不限，否则 5）"
-        />
-      </FormField>
+      {pbs && <Notice>建议直接在 Proxmox Backup Server 上配置保留策略。</Notice>}
+      {maxProtected && (
+        <FormField label="最多受保护备份" name="max-protected-backups" error={err('max-protected-backups')} hint="每个客户机最多可标记为受保护的备份数，-1 表示不限。">
+          <NumberInput
+            value={form.maxProtected}
+            onChange={(maxProtected) => set({ maxProtected })}
+            min={-1}
+            placeholder="默认（有 Datastore.Allocate 权限时不限，否则 5）"
+          />
+        </FormField>
+      )}
     </FormSection>
   )
 }

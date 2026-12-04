@@ -4,10 +4,12 @@
 // PVE.panel.StorageBase): which fields a type has, which can only be set at
 // creation, defaults, and how checkboxes map to API keys.
 
-import type { StorageDef, StorageType } from '@/api/storage-config'
+import { parseContentDirs, type StorageDef, type StorageType } from '@/api/storage-config'
 import type { Params } from '@/api/client'
 import type { StorageContent } from '@/api/types'
+import { STORAGE_CONTENT_LABEL } from '@/features/storage/types'
 import { parsePruneBackups, pruneBackupsString, type PruneKeep } from '@/features/storage-browser/volumes'
+import { contentAllows, contentList, GENERIC_CONTENT, isVolumeType, type VolumeType } from '@/lib/storage-content'
 import {
   configChanges,
   propBool,
@@ -21,7 +23,55 @@ import {
 /** Content types in the official selector order. */
 export const ALL_CONTENTS: readonly StorageContent[] = ['images', 'rootdir', 'iso', 'vztmpl', 'backup', 'snippets', 'import']
 
-export type TypeGroup = 'local' | 'network' | 'backup'
+/** A content value of the selector: a generic type or a guest volume type (PVE ≥ 9.2.29). */
+export type ContentValue = StorageContent | VolumeType
+
+/**
+ * The selector's options: with volume types (advanced mode, official 9.2.30
+ * behaviour) each generic type is followed by its volume types.
+ */
+export function contentOptions(contents: readonly StorageContent[], withVolumeTypes: boolean): ContentValue[] {
+  if (!withVolumeTypes) return [...contents]
+  return contents.flatMap((c): ContentValue[] => [c, ...(Object.keys(GENERIC_CONTENT) as VolumeType[]).filter((v) => GENERIC_CONTENT[v] === c)])
+}
+
+export const VOLUME_TYPE_LABEL: Record<VolumeType, string> = {
+  'vm-vol': 'VM 磁盘',
+  'vm-state': 'VM 状态',
+  'ct-vol': 'CT 卷',
+}
+
+/** Labels of every content value (generic and volume types). */
+export const CONTENT_VALUE_LABEL: Record<ContentValue, string> = { ...STORAGE_CONTENT_LABEL, ...VOLUME_TYPE_LABEL }
+
+/**
+ * Selector label: with volume types offered, the generic type says that it
+ * stands for all volumes of the guest (official listLabel).
+ */
+export function contentOptionLabel(c: ContentValue, withVolumeTypes: boolean): string {
+  if (withVolumeTypes && c === 'images') return `${STORAGE_CONTENT_LABEL.images}（全部 VM 卷）`
+  if (withVolumeTypes && c === 'rootdir') return `${STORAGE_CONTENT_LABEL.rootdir}（全部 CT 卷）`
+  return CONTENT_VALUE_LABEL[c]
+}
+
+/** Whether a selector over `contents` can offer volume types at all (holds images or rootdir). */
+export const offersVolumeTypes = (contents: readonly StorageContent[] | null) =>
+  !!contents && contents.some((c) => c === 'images' || c === 'rootdir')
+
+/** Whether a content value list uses a volume type (then they are always offered). */
+export const usesVolumeType = (content: readonly string[]) => content.some(isVolumeType)
+
+/**
+ * Content to submit in the option order: a volume type next to its generic
+ * type adds nothing (PVE drops it too), unknown values are kept at the end.
+ */
+export function orderContent(value: readonly string[], options: readonly string[]): string[] {
+  const set = new Set(value)
+  for (const v of value) if (isVolumeType(v) && set.has(GENERIC_CONTENT[v])) set.delete(v)
+  return [...options.filter((o) => set.has(o)), ...[...set].filter((v) => !options.includes(v))]
+}
+
+export type TypeGroup = 'local' | 'network' | 'san' | 'backup'
 
 export interface StorageTypeInfo {
   label: string
@@ -42,6 +92,8 @@ export interface StorageTypeInfo {
   snapshotChain?: boolean
   /** Technology preview note. */
   preview?: string
+  /** Extra search words for the type picker. */
+  keywords?: string
 }
 
 const IMG_CT: readonly StorageContent[] = ['images', 'rootdir']
@@ -60,8 +112,9 @@ export const STORAGE_TYPE_INFO: Record<StorageType, StorageTypeInfo> = {
   },
   lvm: {
     label: 'LVM',
-    description: '卷组上的逻辑卷，可在共享 LUN 上使用',
+    description: '卷组上的逻辑卷，可建在 iSCSI LUN 或 NVMe/TCP 命名空间上',
     group: 'local',
+    keywords: 'san lun shared nvme namespace',
     contents: IMG_CT,
     defaultContent: IMG_CT,
     backups: false,
@@ -90,6 +143,7 @@ export const STORAGE_TYPE_INFO: Record<StorageType, StorageTypeInfo> = {
     label: 'ZFS',
     description: '本机 ZFS 池，支持快照、精简置备',
     group: 'local',
+    keywords: 'zpool dataset',
     contents: IMG_CT,
     defaultContent: IMG_CT,
     backups: false,
@@ -98,6 +152,7 @@ export const STORAGE_TYPE_INFO: Record<StorageType, StorageTypeInfo> = {
     label: 'NFS',
     description: '挂载 NFS 服务器的导出目录',
     group: 'network',
+    keywords: 'nas share',
     contents: ALL_CONTENTS,
     defaultContent: ['images'],
     backups: true,
@@ -108,6 +163,7 @@ export const STORAGE_TYPE_INFO: Record<StorageType, StorageTypeInfo> = {
     label: 'SMB/CIFS',
     description: '挂载 Windows / Samba 共享',
     group: 'network',
+    keywords: 'nas samba windows share',
     contents: ALL_CONTENTS,
     defaultContent: ['images'],
     backups: true,
@@ -118,6 +174,7 @@ export const STORAGE_TYPE_INFO: Record<StorageType, StorageTypeInfo> = {
     label: 'CephFS',
     description: 'Ceph 文件系统，放 ISO、模板和备份',
     group: 'network',
+    keywords: 'ceph',
     contents: ['backup', 'iso', 'vztmpl', 'snippets', 'import'],
     defaultContent: ['backup'],
     backups: true,
@@ -126,6 +183,7 @@ export const STORAGE_TYPE_INFO: Record<StorageType, StorageTypeInfo> = {
     label: 'Ceph RBD',
     description: 'Ceph 块设备存储池',
     group: 'network',
+    keywords: 'ceph block',
     contents: IMG_CT,
     defaultContent: ['images'],
     backups: false,
@@ -133,7 +191,8 @@ export const STORAGE_TYPE_INFO: Record<StorageType, StorageTypeInfo> = {
   iscsi: {
     label: 'iSCSI',
     description: '连接 iSCSI target，直接使用 LUN 或作为 LVM 的底层',
-    group: 'network',
+    group: 'san',
+    keywords: 'lun target san multipath',
     contents: null,
     defaultContent: ['images'],
     backups: false,
@@ -141,15 +200,26 @@ export const STORAGE_TYPE_INFO: Record<StorageType, StorageTypeInfo> = {
   iscsidirect: {
     label: 'iSCSI (libiscsi)',
     description: '用户态 libiscsi 直连 LUN（只用于虚拟机磁盘）',
-    group: 'network',
+    group: 'san',
+    keywords: 'lun target',
     contents: null,
     defaultContent: ['images'],
     backups: false,
   },
+  nvmeof: {
+    label: 'NVMe over Fabrics',
+    description: '连接 NVMe/TCP 子系统，直接使用命名空间或作为 LVM 的底层',
+    group: 'san',
+    contents: null,
+    defaultContent: ['images'],
+    backups: false,
+    keywords: 'nvme tcp subsystem namespace san nqn',
+  },
   zfs: {
     label: 'ZFS over iSCSI',
     description: '远端 ZFS 存储，经 iSCSI 导出 zvol',
-    group: 'network',
+    group: 'san',
+    keywords: 'lun target',
     contents: null,
     defaultContent: ['images'],
     backups: false,
@@ -158,6 +228,7 @@ export const STORAGE_TYPE_INFO: Record<StorageType, StorageTypeInfo> = {
     label: 'Proxmox Backup Server',
     description: '备份到 PBS，支持去重和客户端加密',
     group: 'backup',
+    keywords: 'pbs backup',
     contents: null,
     defaultContent: ['backup'],
     backups: true,
@@ -166,6 +237,7 @@ export const STORAGE_TYPE_INFO: Record<StorageType, StorageTypeInfo> = {
     label: 'ESXi',
     description: '从 ESXi / vCenter 导入虚拟机',
     group: 'backup',
+    keywords: 'vmware vcenter import',
     contents: null,
     defaultContent: ['import'],
     backups: false,
@@ -175,6 +247,7 @@ export const STORAGE_TYPE_INFO: Record<StorageType, StorageTypeInfo> = {
 export const TYPE_GROUP_LABEL: Record<TypeGroup, string> = {
   local: '本地',
   network: '网络 / 共享',
+  san: 'SAN',
   backup: '备份与导入',
 }
 
@@ -237,8 +310,23 @@ export interface StorageForm {
   discardOnRemove: boolean
   portal: string
   target: string
-  /** iSCSI: use LUNs directly (content images vs none). */
+  /** iSCSI / NVMe over Fabrics: use LUNs / namespaces directly (content images vs none). */
   luns: boolean
+  /**
+   * Content sent while LUNs are used directly: the loaded one if it allows VM
+   * disks (it may be restricted to volume types), else images.
+   */
+  lunContent: string
+  /** iSCSI managed-multipath (newer PVE only; hidden otherwise, so it stays false). */
+  managedMultipath: boolean
+  /** NVMe over Fabrics: subsystem NQN. */
+  subsysnqn: string
+  /** NVMe over Fabrics: TCP portals, comma or space separated. */
+  portals: string
+  /** NVMe over Fabrics: discovery portal on create (not saved). */
+  discoveryPortal: string
+  /** NVMe over Fabrics: fast-io-fail-tmo; undefined = default (120). */
+  fastIoFailTmo: number | undefined
   iscsiprovider: string
   comstar_tg: string
   comstar_hg: string
@@ -266,9 +354,9 @@ export interface StorageForm {
   maxProtected: number | undefined
 }
 
-const flag = (v: unknown) => v === 1 || v === '1' || v === true
+export const flag = (v: unknown) => v === 1 || v === '1' || v === true
 
-function list(v: string | undefined): string[] {
+export function list(v: string | undefined): string[] {
   return (v ?? '')
     .split(/[,;\s]+/)
     .map((s) => s.trim())
@@ -336,7 +424,13 @@ export function initialForm(type: StorageType, def?: StorageDef): StorageForm {
     discardOnRemove: volumeRemoveDiscard(def?.['on-volume-remove']),
     portal: def?.portal ?? '',
     target: def?.target ?? '',
-    luns: def ? list(def.content).includes('images') : true,
+    luns: def ? contentAllows(def.content, 'vm-vol') : type !== 'nvmeof',
+    lunContent: def && contentAllows(def.content, 'vm-vol') ? (def.content ?? 'images') : 'images',
+    managedMultipath: flag(def?.['managed-multipath']),
+    subsysnqn: def?.subsysnqn ?? '',
+    portals: def?.portals ?? '',
+    discoveryPortal: '',
+    fastIoFailTmo: typeof def?.['fast-io-fail-tmo'] === 'number' ? def['fast-io-fail-tmo'] : undefined,
     iscsiprovider: def?.iscsiprovider ?? 'comstar',
     comstar_tg: def?.comstar_tg ?? '',
     comstar_hg: def?.comstar_hg ?? '',
@@ -370,7 +464,7 @@ export const hasWriteCacheOption = (provider: string) => provider === 'comstar' 
 
 /** Preallocation applies only while the storage holds VM images. */
 export const preallocationActive = (f: StorageForm) =>
-  !!STORAGE_TYPE_INFO[f.type].preallocation && f.content.includes('images')
+  !!STORAGE_TYPE_INFO[f.type].preallocation && contentAllows(f.content, 'images')
 
 /**
  * snapshot-as-volume-chain can be switched on edit only for LVM (official:
@@ -441,6 +535,9 @@ export function fixedFields(def: StorageDef): FixedField[] {
       add('Portal', def.portal)
       add('Target', def.target)
       break
+    case 'nvmeof':
+      add('子系统', def.subsysnqn)
+      break
     case 'zfs':
       add('Portal', def.portal)
       add('池', def.pool)
@@ -470,6 +567,8 @@ export function fixedFields(def: StorageDef): FixedField[] {
       add('服务器', formatHostPort(def.server, def.port))
       break
   }
+  const dirs = Object.entries(parseContentDirs(def['content-dirs']))
+  if (dirs.length) add('内容子目录', dirs.map(([k, v]) => `${k}=${v}`).join(', '))
   return rows
     .filter(([, v]) => v !== undefined && v !== null && v !== '')
     .map(([label, value]) => ({ label, value: String(value) }))
@@ -496,6 +595,8 @@ export function storageLocation(def: StorageDef): string {
       return [def.server, def.datastore].filter(Boolean).join(':') + (def.namespace ? `/${def.namespace}` : '')
     case 'esxi':
       return def.server ?? ''
+    case 'nvmeof':
+      return def.subsysnqn ?? ''
     default:
       return def.target ?? def.path ?? ''
   }
@@ -505,7 +606,7 @@ export function storageLocation(def: StorageDef): string {
 
 export type FormErrors = Partial<Record<string, string>>
 
-const STORAGE_ID = /^[a-z][a-z0-9\-_.]*[a-z0-9]$/i
+export const STORAGE_ID = /^[a-z][a-z0-9\-_.]*[a-z0-9]$/i
 const FINGERPRINT = /^([A-Fa-f0-9]{2}:){31}[A-Fa-f0-9]{2}$/
 
 /** official PVE.Utils.validateZfsBlocksize: power of 2 between 512 and 16m, k/m suffix. */
@@ -531,6 +632,57 @@ export function pbsKeyError(text: string): string | null {
     return '无法解析密钥（需要 JSON 格式的密钥文件）'
   }
   return null
+}
+
+// ----------------------------------------------------------------- portals
+
+/**
+ * A portal that is still being typed (official SANUtils.portalIncomplete):
+ * a lookup would take "192.168" for 192.0.0.168, so discovery waits.
+ */
+export function portalIncomplete(portal: string): boolean {
+  const p = portal.trim()
+  return (
+    /[.:[]$/.test(p) ||
+    (p.startsWith('[') && !p.includes(']')) ||
+    (/^[0-9.]+$/.test(p) && !/^(\d+\.){3}\d+$/.test(p))
+  )
+}
+
+const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/
+
+function ipv6Valid(ip: string): boolean {
+  if (!/^[0-9a-f:.]+$/i.test(ip) || !ip.includes(':')) return false
+  try {
+    new URL(`http://[${ip}]/`)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** An NVMe/TCP portal: IPv4 or bracketed IPv6, optional port (official SANUtils.nvmePortalValid). */
+export function nvmePortalValid(portal: string): boolean {
+  const m = /^(?:\[(.+)\]|([0-9.]+))(?::([0-9]+))?$/.exec(portal)
+  if (!m) return false
+  const [, ip6, ip4, port] = m
+  if (port !== undefined && !(Number(port) >= 1 && Number(port) <= 65535)) return false
+  return ip6 ? ipv6Valid(ip6) : !!ip4 && IPV4.test(ip4)
+}
+
+/** Split a portal list ("10.0.0.1, 10.0.0.2:4420 [fd00::1]"). */
+export const splitPortals = (value: string) => value.trim().split(/[\s,;]+/).filter(Boolean)
+
+/**
+ * Error for one portal, or (`list`) a portal list; null when valid or empty.
+ * A list of separators only names no portal.
+ */
+export function nvmePortalsError(value: string, list = false): string | null {
+  const entries = value.trim()
+  if (!entries) return null
+  const parts = list ? splitPortals(entries) : [entries]
+  const invalid = parts.length ? parts.find((p) => !nvmePortalValid(p)) : entries
+  return invalid === undefined ? null : `Portal“${invalid}”无效：使用 IPv4 地址或方括号中的 IPv6 地址，可带端口`
 }
 
 function monhostError(v: string): string | null {
@@ -587,6 +739,12 @@ export function validateForm(f: StorageForm, create: boolean): FormErrors {
         need('portal', f.portal, '请填写 Portal')
         need('target', f.target, '请填写或扫描 Target')
         break
+      case 'nvmeof': {
+        need('subsysnqn', f.subsysnqn, '请填写或发现子系统')
+        const d = nvmePortalsError(f.discoveryPortal)
+        if (d) e['discovery-portal'] = d
+        break
+      }
       case 'zfs':
         need('portal', f.portal, '请填写 Portal')
         need('pool', f.pool, '请填写池')
@@ -632,6 +790,14 @@ export function validateForm(f: StorageForm, create: boolean): FormErrors {
     }
     if (f.type === 'esxi') need('username', f.username, '请填写用户名')
   }
+  if (f.type === 'nvmeof') {
+    if (!splitPortals(f.portals).length) e.portals = '请填写至少一个 Portal'
+    else {
+      const p = nvmePortalsError(f.portals, true)
+      if (p) e.portals = p
+    }
+    if (f.fastIoFailTmo !== undefined && (!Number.isInteger(f.fastIoFailTmo) || f.fastIoFailTmo < -1)) e['fast-io-fail-tmo'] = '最小为 -1（不超时）'
+  }
 
   if (f.type === 'zfspool' || f.type === 'zfs') {
     const b = zfsBlocksizeError(f.blocksize)
@@ -655,13 +821,14 @@ const on = (b: boolean) => (b ? 1 : null)
 const text = (s: string) => (s.trim() === '' ? null : s.trim())
 
 /** Keep the loaded spelling when a list holds the same items (no needless write). */
-function sameSet(a: string, b: string | undefined): boolean {
+export function sameSet(a: string, b: string | undefined): boolean {
   const x = list(a).sort().join(',')
   const y = list(b).sort().join(',')
   return x === y
 }
 
-function retentionValues(f: StorageForm, before: StorageDef | undefined): ConfigValues {
+/** prune-backups / max-protected-backups of the retention section. */
+export function retentionValues(f: Pick<StorageForm, 'keepAll' | 'keep' | 'maxProtected'>, before: StorageDef | undefined): ConfigValues {
   const str = f.keepAll ? 'keep-all=1' : pruneBackupsString(f.keep)
   let prune: string | null = str || null
   // Same settings in a different key order: leave the stored string alone.
@@ -693,7 +860,7 @@ export function formValues(f: StorageForm, create: boolean, before?: StorageDef)
   }
   v.disable = on(!f.enable)
   if (info.contents) {
-    const content = info.contents.filter((c) => f.content.includes(c)).join(',')
+    const content = orderContent(f.content, contentOptions(info.contents, true)).join(',')
     v.content = before && sameSet(content, before.content) ? (before.content ?? null) : text(content)
   }
   if (info.shared) v.shared = on(f.shared)
@@ -750,7 +917,15 @@ export function formValues(f: StorageForm, create: boolean, before?: StorageDef)
         v.portal = text(f.portal)
         v.target = text(f.target)
       }
-      v.content = f.luns ? 'images' : 'none'
+      v.content = f.luns ? f.lunContent : 'none'
+      // Only ever non-null when switched on or already configured: older PVE rejects the key.
+      v['managed-multipath'] = on(f.managedMultipath)
+      break
+    case 'nvmeof':
+      if (create) v.subsysnqn = text(f.subsysnqn)
+      v.content = f.luns ? f.lunContent : 'none'
+      v.portals = before && sameSet(f.portals, before.portals) ? (before.portals ?? null) : text(splitPortals(f.portals).join(','))
+      v['fast-io-fail-tmo'] = f.fastIoFailTmo ?? null
       break
     case 'iscsidirect':
       if (create) {
@@ -883,6 +1058,28 @@ export function toggleParams(def: StorageDef, enable: boolean): Params {
   return params
 }
 
+/**
+ * Field errors of a failed save that no field of the dialog shows: they go
+ * into the message on top (official wizard: fall back to the General step).
+ */
+export function unmatchedErrorsMessage(message: string, errors: Record<string, string> | undefined, shown: ReadonlySet<string>): string | null {
+  const rest = Object.entries(errors ?? {}).filter(([k]) => !shown.has(k))
+  if (!rest.length) return null
+  return [message, ...rest.map(([k, v]) => `${k}：${v.trim()}`)].join('\n')
+}
+
+/** Content labels of a storage for the list; "无" for a storage without content (content=none). */
+export function contentSummary(content: string | undefined, labels: Record<string, string>): string[] {
+  const list = contentList(content)
+  if (!list.length) return []
+  if (list.length === 1 && list[0] === 'none') return ['无']
+  const order = contentOptions(ALL_CONTENTS, true) as string[]
+  return [...list]
+    .filter((c) => c !== 'none')
+    .sort((a, b) => (order.indexOf(a) === -1 ? 99 : order.indexOf(a)) - (order.indexOf(b) === -1 ? 99 : order.indexOf(b)))
+    .map((c) => labels[c] ?? c)
+}
+
 /** One-line summary of a retention setting for the list. */
 export function retentionSummary(value: string | undefined): string | null {
   if (!value) return null
@@ -900,4 +1097,36 @@ export function retentionSummary(value: string | undefined): string | null {
   }
   for (const [k, n] of Object.entries(keep)) parts.push(`${label[k]} ${n}`)
   return parts.length ? parts.join(' · ') : null
+}
+
+/** The storage an LVM storage is built on ("iscsi-a:0.0.1.scsi-…" gives "iscsi-a"). */
+export function baseStorageOf(def: StorageDef): string | undefined {
+  return def.type === 'lvm' && def.base ? def.base.split(':', 1)[0] : undefined
+}
+
+/**
+ * List order with LVM storages right below their base storage (official
+ * 9.2.36 tree). One level only: with a missing base, a chain or a cycle a
+ * storage stays at the top level, so every storage stays visible.
+ */
+export function nestStorages<T extends StorageDef>(defs: readonly T[]): { def: T; child: boolean }[] {
+  const byId = new Map(defs.map((d) => [d.storage, d]))
+  const parentOf = (d: T) => {
+    const parent = byId.get(baseStorageOf(d) ?? '')
+    if (!parent || parent === d) return undefined
+    const grand = baseStorageOf(parent)
+    return grand && byId.has(grand) ? undefined : parent
+  }
+  const children = new Map<string, T[]>()
+  for (const d of defs) {
+    const p = parentOf(d)
+    if (p) children.set(p.storage, [...(children.get(p.storage) ?? []), d])
+  }
+  const out: { def: T; child: boolean }[] = []
+  for (const d of defs) {
+    if (parentOf(d)) continue
+    out.push({ def: d, child: false })
+    for (const c of children.get(d.storage) ?? []) out.push({ def: c, child: true })
+  }
+  return out
 }

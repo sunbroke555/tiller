@@ -8,12 +8,12 @@ import { useClusterResources } from '@/api/queries'
 import { isNode, type StorageContent } from '@/api/types'
 import { useFieldControl } from '@/components/form'
 import { Button } from '@/components/ui/button'
-import { STORAGE_CONTENT_LABEL } from '@/features/storage/types'
 import { CONTENT_ICON } from '@/features/storage-browser/labels'
 import { errorMessage } from '@/lib/errors'
+import { GENERIC_CONTENT, isVolumeType } from '@/lib/storage-content'
 import { cn } from '@/lib/utils'
 
-import type { FixedField } from './model'
+import { contentOptionLabel, contentOptions, type FixedField } from './model'
 
 // ----------------------------------------------------------------- chips
 
@@ -74,17 +74,22 @@ export function ChipSelect({
   )
 }
 
-/** Content types as chips with their icons. */
+/**
+ * Content types as chips with their icons. With `withVolumeTypes` the guest
+ * volume types (vm-vol, vm-state, ct-vol) follow their generic type.
+ */
 export function ContentChips({
   options,
   value,
   onChange,
   disabled,
+  withVolumeTypes = false,
 }: {
   options: readonly StorageContent[]
   value: readonly string[]
   onChange: (value: string[]) => void
   disabled?: boolean
+  withVolumeTypes?: boolean
 }) {
   return (
     <ChipSelect
@@ -92,9 +97,9 @@ export function ContentChips({
       disabled={disabled}
       value={value}
       onChange={onChange}
-      options={options.map((c) => {
-        const Icon = CONTENT_ICON[c]
-        return { value: c, label: STORAGE_CONTENT_LABEL[c], icon: <Icon aria-hidden /> }
+      options={contentOptions(options, withVolumeTypes).map((c) => {
+        const Icon = CONTENT_ICON[isVolumeType(c) ? GENERIC_CONTENT[c] : c]
+        return { value: c, label: contentOptionLabel(c, withVolumeTypes), icon: <Icon aria-hidden /> }
       })}
     />
   )

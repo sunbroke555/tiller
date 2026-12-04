@@ -68,6 +68,10 @@ export const PVE_FEATURES = {
   nvmeof: { pkg: 'pve-manager', min: '9.2.38' },
   /** GET /cluster/config/join: pve-version. */
   clusterJoinVersion: { pkg: 'pve-manager', min: '9.2.39' },
+  /** DELETE /storage/{storage}: digest. */
+  storageRemoveDigest: { pkg: 'libpve-storage-perl', min: '9.1.22' },
+  /** iSCSI storage option managed-multipath. */
+  iscsiManagedMultipath: { pkg: 'libpve-storage-perl', min: '9.1.19' },
 } as const satisfies Record<string, { pkg: string; min: string }>
 
 export type PveFeature = keyof typeof PVE_FEATURES
