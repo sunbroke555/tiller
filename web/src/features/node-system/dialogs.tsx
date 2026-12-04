@@ -84,11 +84,12 @@ const hasErrors = (e: object) => Object.values(e).some(Boolean)
 
 // -------------------------------------------------------------------- DNS
 
-export function DnsDialog({ node, open, onOpenChange, dns }: DialogProps & { dns: NodeDns | undefined }) {
+/** `allDomains`: pve-manager 9.2.35+ returns and keeps every search domain. */
+export function DnsDialog({ node, open, onOpenChange, dns, allDomains = false }: DialogProps & { dns: NodeDns | undefined; allDomains?: boolean }) {
   const snap = useOpenSnapshot(open, dns)
   const [form, setForm] = useFormState(open, () => dnsToForm(snap))
   const [attempted, setAttempted] = useFormState(open, () => false)
-  const errors = validateDnsForm(form)
+  const errors = validateDnsForm(form, allDomains)
   const noServers = form.servers.every((s) => !s.trim())
   const setServer = (i: number, v: string) =>
     setForm((f) => ({ ...f, servers: f.servers.map((s, j) => (j === i ? v : s)) as typeof f.servers }))
@@ -111,7 +112,7 @@ export function DnsDialog({ node, open, onOpenChange, dns }: DialogProps & { dns
         })
       }}
     >
-      <FormField label="搜索域" name="search" required error={attempted ? errors.search : undefined} hint="解析不带域名的主机名时追加的域名。">
+      <FormField label="搜索域" name="search" required error={attempted ? errors.search : undefined} hint={allDomains ? '解析不带域名的主机名时依次追加的域名，多个用空格分隔。' : '解析不带域名的主机名时追加的域名。'}>
         <FieldInput
           value={form.search}
           onChange={(e) => setForm((f) => ({ ...f, search: e.target.value }))}

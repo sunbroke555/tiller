@@ -10,6 +10,7 @@ import { BottomDock } from './BottomDock'
 import { CommandPaletteProvider } from './CommandPalette'
 import { KeyboardShortcuts } from './KeyboardShortcuts'
 import { OfflineBanner } from './OfflineBanner'
+import { PveUpgradeNotice } from './PveUpgradeNotice'
 import { Sidebar } from './Sidebar'
 
 /**
@@ -46,6 +47,7 @@ export function AppShell() {
       <TaskLogHost />
       <KeyboardShortcuts />
       <OfflineBanner />
+      <PveUpgradeNotice />
     </CommandPaletteProvider>
   )
 }

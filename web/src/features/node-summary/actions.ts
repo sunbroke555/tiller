@@ -7,7 +7,7 @@
 // the node name typed to confirm.
 
 import { lazy } from 'react'
-import { FileText, Package, Power, RotateCcw, Zap } from 'lucide-react'
+import { FileText, Package, Power, RotateCcw, Wrench, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { hasNodePriv, nodePowerCommand, wakeOnLan } from '@/api/node-summary'
@@ -15,6 +15,7 @@ import { runTask } from '@/components/tasks/tracker'
 import type { NodeActionDef } from '@/features/node/types'
 
 const PackageVersionsAction = lazy(() => import('./ActionDialogs').then((m) => ({ default: m.PackageVersionsAction })))
+const MaintenanceAction = lazy(() => import('./ActionDialogs').then((m) => ({ default: m.MaintenanceAction })))
 const SystemReportAction = lazy(() => import('./ActionDialogs').then((m) => ({ default: m.SystemReportAction })))
 
 const noPowerPriv = () => (!hasNodePriv('Sys.PowerMgmt') ? '没有 Sys.PowerMgmt 权限' : false)
@@ -59,6 +60,18 @@ export const nodeSummaryActions: NodeActionDef[] = [
     section: '信息',
     visible: ({ resource }) => resource.status === 'online',
     dialog: SystemReportAction,
+  },
+  {
+    // PVE 9.2.33+: HA node maintenance (also in Datacenter → HA). Offline
+    // nodes keep it, as ending a maintenance is allowed for them.
+    id: 'ha-maintenance',
+    label: 'HA 维护模式',
+    icon: Wrench,
+    order: 170,
+    section: '管理',
+    visible: ({ features }) => features?.nodeMaintenance === 'supported',
+    permission: { privs: 'Sys.Modify', path: '/' },
+    dialog: MaintenanceAction,
   },
   {
     id: 'reboot',

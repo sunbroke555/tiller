@@ -136,6 +136,19 @@ export interface NodeVersion {
   version: string
   release: string
   repoid: string
+  /**
+   * pve-manager 9.2.37+ (PVE_FEATURES.uiVersion): "<pve-manager>-<widget-toolkit>"
+   * version string, to notice that the backend got updated.
+   */
+  'ui-version'?: string
+}
+
+/**
+ * The UI packages of PVE changed since `first` was seen: Tiller keeps running
+ * against a backend that may have changed under it.
+ */
+export function uiVersionChanged(first: string | undefined, current: string | undefined): boolean {
+  return !!first && !!current && first !== current
 }
 
 // ------------------------------------------------------------- query keys

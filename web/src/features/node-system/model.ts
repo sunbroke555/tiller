@@ -27,14 +27,28 @@ export function dnsToForm(dns: NodeDns | undefined): DnsForm {
 
 export type DnsErrors = Partial<Record<'search' | 'dns1' | 'dns2' | 'dns3', string>>
 
-/** Search domain is required (one name); servers must be IPv4/IPv6. */
-export function validateDnsForm(form: DnsForm): DnsErrors {
+/** "a.lan, b.lan  c" → ["a.lan", "b.lan", "c"] */
+export function searchDomains(search: string): string[] {
+  return search.split(/[\s,]+/).filter(Boolean)
+}
+
+const DOMAIN = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.?$/
+
+/**
+ * Search domain is required; servers must be IPv4/IPv6. Before pve-manager
+ * 9.2.35 GET returned only the first domain of the search line, so saving
+ * more than one would silently lose the rest next time: one domain only.
+ * From 9.2.35 on (`allDomains`) every domain round-trips.
+ */
+export function validateDnsForm(form: DnsForm, allDomains = false): DnsErrors {
   const errors: DnsErrors = {}
-  const search = form.search.trim()
-  // PVE reads back only the first word of the resolv.conf search line: one domain.
-  if (!search) errors.search = '必填'
-  else if (/\s/.test(search)) errors.search = '只能填一个域名'
-  else if (!/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.?$/.test(search)) errors.search = '不是有效的域名'
+  const domains = searchDomains(form.search)
+  if (domains.length === 0) errors.search = '必填'
+  else if (!allDomains && domains.length > 1) errors.search = '只能填一个域名'
+  else {
+    const bad = domains.find((d) => !DOMAIN.test(d))
+    if (bad) errors.search = domains.length > 1 ? `不是有效的域名：${bad}` : '不是有效的域名'
+  }
   form.servers.forEach((raw, i) => {
     const v = raw.trim()
     if (v && !isIPv4(v) && !isIPv6(v)) errors[`dns${i + 1}` as 'dns1'] = '不是有效的 IPv4 / IPv6 地址'
@@ -49,7 +63,7 @@ export function validateDnsForm(form: DnsForm): DnsErrors {
  */
 export function dnsParams(before: NodeDns | undefined, form: DnsForm): Params | null {
   const servers = form.servers.map((s) => s.trim()).filter(Boolean)
-  const next: Params = { search: form.search.trim() }
+  const next: Params = { search: searchDomains(form.search).join(' ') }
   servers.forEach((s, i) => (next[`dns${i + 1}`] = s))
   const prev = before ?? {}
   const same =

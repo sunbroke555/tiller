@@ -15,6 +15,7 @@ import {
 
 import { useNodeDns, useNodeHosts, useNodeOptions, useNodeTime, type NodeTimeSample } from '@/api/node-system'
 import { usePermissions } from '@/api/permissions'
+import { usePveFeature } from '@/api/pve-features'
 import { ErrorState } from '@/components/QueryState'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -48,6 +49,7 @@ export default function SystemTab({ node }: NodeTabProps) {
   })
 
   const dns = useNodeDns(node)
+  const allSearchDomains = usePveFeature('nodeDnsSearchDomains', node) === 'supported'
   const hosts = useNodeHosts(node)
   const time = useNodeTime(node)
   const config = useNodeOptions(node)
@@ -112,7 +114,7 @@ export default function SystemTab({ node }: NodeTabProps) {
       </div>
 
       <HardwareSettings node={node} />
-      <DnsDialog {...dialogProps('dns')} dns={dns.data} />
+      <DnsDialog {...dialogProps('dns')} dns={dns.data} allDomains={allSearchDomains} />
       <TimezoneDialog {...dialogProps('timezone')} timezone={time.data?.timezone} />
       <HostsDialog {...dialogProps('hosts')} hosts={hosts.data} />
       <NumberOptionDialog {...dialogProps('delay')} config={config.data} option="startall-onboot-delay" />

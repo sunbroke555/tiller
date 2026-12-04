@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import { SearchX } from 'lucide-react'
 
 import { usePermissions } from '@/api/permissions'
+import { usePveFeature } from '@/api/pve-features'
 import { useClusterResources } from '@/api/queries'
 import { isNode, type ClusterResource, type NodeResource } from '@/api/types'
 import { EmptyState } from '@/components/EmptyState'
@@ -31,9 +32,10 @@ export function NodePage() {
     // Stable: an inline select would rescan the whole list on every render.
     select: useCallback((all: ClusterResource[]) => all.find((r): r is NodeResource => isNode(r) && r.node === node), [node]),
   })
+  const nodeMaintenance = usePveFeature('nodeMaintenance', node)
   const ctx = useMemo<NodeActionContext | null>(
-    () => (resource ? { node, resource, navigate } : null),
-    [node, resource, navigate],
+    () => (resource ? { node, resource, navigate, features: { nodeMaintenance } } : null),
+    [node, resource, navigate, nodeMaintenance],
   )
 
   if (!ctx) {

@@ -45,6 +45,11 @@ export interface HaStatusEntry {
   failback?: PveBool
   'auto-rebalance'?: PveBool
   comment?: string
+  // type = lrm, pve-ha-manager 5.2.7+
+  /** Maintenance mode was requested for the node (and is recorded by the CRM). */
+  'maintenance-requested'?: PveBool | boolean
+  /** A request to enable or disable maintenance is queued and not yet processed by the CRM. */
+  'maintenance-request-queued'?: PveBool | boolean
 }
 
 /** GET /cluster/ha/status/manager_status */
@@ -211,3 +216,12 @@ export const armHa = () => post<null>('/cluster/ha/status/arm-ha')
 export const disarmHa = (mode: 'freeze' | 'ignore') => post<null>('/cluster/ha/status/disarm-ha', { 'resource-mode': mode })
 
 export const saveCrsOptions = (params: Params) => put<null>('/cluster/options', params)
+
+/**
+ * PUT /nodes/{node}/maintenance (pve-manager 9.2.33+, PVE_FEATURES.nodeMaintenance;
+ * Sys.Modify on /). Runs `ha-manager crm-command node-maintenance`, so the
+ * CLI's rejections come back as the error message: HA disarmed, node not
+ * online, node not tracked by HA yet.
+ */
+export const setNodeMaintenance = (node: string, mode: 'enable' | 'disable') =>
+  put<null>(p`/nodes/${node}/maintenance`, { 'maintenance-mode': mode })
