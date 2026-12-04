@@ -27,3 +27,14 @@ describe('featureSupport', () => {
     expect(featureSupport('journalFilters', undefined)).toBe('unknown')
   })
 })
+
+describe('PVE 9.3 features', () => {
+  it('gates on the versions from the changelogs', () => {
+    expect(featureSupport('accessLog', '9.2.30')).toBe('unsupported')
+    expect(featureSupport('accessLog', '9.2.31')).toBe('supported')
+    expect(featureSupport('san', '9.3.1')).toBe('supported')
+    expect(featureSupport('nvmeof', '9.2.37')).toBe('unsupported')
+    expect(featureSupport('agentSyncTime', '9.2.24')).toBe('supported')
+    expect(featureSupport('lxcMigrateConfigCheck', '6.1.23')).toBe('unsupported')
+  })
+})

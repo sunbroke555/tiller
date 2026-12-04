@@ -26,6 +26,48 @@ export const PVE_FEATURES = {
   storageOnVolumeRemove: { pkg: 'libpve-storage-perl', min: '9.1.12' },
   /** POST /cluster/replication, PUT /cluster/replication/{id}: skip-freeze-fs. */
   replicationSkipFreezeFs: { pkg: 'libpve-guest-common-perl', min: '6.0.6' },
+
+  // ---- PVE 9.2.26 – 9.3.1 (see work/pve-9.3-src/README.md for the sources)
+  /** vzdump / backup jobs: notification-mode=none. */
+  backupNotificationNone: { pkg: 'pve-manager', min: '9.2.27' },
+  /** GET /plugins/storage, /plugins/storage/plugin/{type}: dialogs for third-party storage plugins. */
+  storagePluginSchemas: { pkg: 'pve-manager', min: '9.2.29' },
+  /** Storage content vm-vol / vm-state / ct-vol (needs every node on 9.2.29+). */
+  storageVolumeTypes: { pkg: 'pve-manager', min: '9.2.29' },
+  /** Datacenter next-id: unique / enforce. */
+  nextIdUnique: { pkg: 'pve-manager', min: '9.2.30' },
+  /** Datacenter token-policy and its enforcement in the token dialogs. */
+  tokenPolicy: { pkg: 'pve-manager', min: '9.2.31' },
+  /** GET /nodes/{node}/access-log, /nodes/{node}/access-log/stats. */
+  accessLog: { pkg: 'pve-manager', min: '9.2.31' },
+  /** GET /nodes/{node}/apt/history (+ details), GET /nodes/{node}/apt/update-changelogs. */
+  aptHistory: { pkg: 'pve-manager', min: '9.2.31' },
+  /** QEMU agent option sync-time-on-resume; start/resume/rollback parameter of the same name. */
+  agentSyncTime: { pkg: 'qemu-server', min: '9.2.19' },
+  /** POST /nodes/{node}/qemu/{vmid}/migrate: skip-config-check. */
+  qemuMigrateConfigCheck: { pkg: 'qemu-server', min: '9.2.19' },
+  /** POST /nodes/{node}/lxc/{vmid}/migrate: skip-config-check. */
+  lxcMigrateConfigCheck: { pkg: 'pve-container', min: '6.1.24' },
+  /** PUT /nodes/{node}/maintenance (HA node maintenance). */
+  nodeMaintenance: { pkg: 'pve-manager', min: '9.2.33' },
+  /** Guest identity (meta uid/ctime, resources uid), cluster ID, restore allow-identity-mismatch. */
+  guestIdentity: { pkg: 'pve-manager', min: '9.2.33' },
+  /** Network interfaces: vrf, ip-forward. */
+  networkVrf: { pkg: 'pve-manager', min: '9.2.34' },
+  /** SDN: simple zone dedicated VRF + static routes, subnet DHCP DNS server, WireGuard MTU/status. */
+  sdnZoneVrf: { pkg: 'pve-manager', min: '9.2.34' },
+  /** Pools: SDN VNets as members (pool index `network`). */
+  poolNetworkMembers: { pkg: 'pve-manager', min: '9.2.34' },
+  /** GET/PUT /nodes/{node}/dns: every search domain. */
+  nodeDnsSearchDomains: { pkg: 'pve-manager', min: '9.2.35' },
+  /** /cluster/san, /cluster/multipath, /nodes/{node}/san (LUNs, iSCSI). */
+  san: { pkg: 'pve-manager', min: '9.2.36' },
+  /** GET /nodes/{node}/version: ui-version. */
+  uiVersion: { pkg: 'pve-manager', min: '9.2.37' },
+  /** Storage type nvmeof, scan/nvmeof, /nodes/{node}/san/nvmeof. */
+  nvmeof: { pkg: 'pve-manager', min: '9.2.38' },
+  /** GET /cluster/config/join: pve-version. */
+  clusterJoinVersion: { pkg: 'pve-manager', min: '9.2.39' },
 } as const satisfies Record<string, { pkg: string; min: string }>
 
 export type PveFeature = keyof typeof PVE_FEATURES
