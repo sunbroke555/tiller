@@ -102,6 +102,8 @@ test.describe('创建向导', () => {
 
     await page.getByRole('button', { name: '创建虚拟机' }).click()
     await expect(page).toHaveURL(new RegExp(`/guest/${pve.node}/qemu/${vmid}$`), { timeout: 90_000 })
+    // PVE publishes the VMID before pvestatd fills in its cluster resource name.
+    await pve.waitForGuest(vmid, (g) => g.name === name)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(name)
 
     const cfg = await config(pve, `/nodes/${pve.node}/qemu/${vmid}/config`)
@@ -167,7 +169,7 @@ test.describe('创建向导', () => {
     expect(String(cfg.net0)).toMatch(/name=eth0,bridge=vmbr0,firewall=1,.*ip=10\.250\.0\.5\/24/)
   })
 
-  test('手机：向导走到确认页（不创建）', { tag: '@mobile' }, async ({ page }) => {
+  test('手机：向导走到确认页（不创建）', { tag: '@mobile' }, async ({ page, pve }) => {
     await page.goto('/create/qemu')
     await expect(page.getByRole('heading', { level: 1, name: '创建虚拟机' })).toBeVisible()
     await expect(page.getByRole('textbox', { name: 'VM ID', exact: true })).not.toHaveValue('')
@@ -183,6 +185,10 @@ test.describe('创建向导', () => {
     await next(page, 'CPU')
     await next(page, '内存')
     await next(page, '网络')
+    const bridges = await pve.get<{ iface: string; active?: number }[]>(`/nodes/${pve.node}/network`, { type: 'bridge' })
+    const bridge = bridges.find((b) => b.active)
+    expect(bridge, 'the wizard needs an active lab bridge').toBeDefined()
+    await chooseOption(page, page.getByRole('combobox', { name: '网桥' }), bridge!.iface)
     await next(page, '确认')
     await expect(page.getByRole('region', { name: '常规', exact: true })).toContainText('e2e-guest-create-phone')
     await expect(page.getByRole('button', { name: '创建虚拟机' })).toBeEnabled()

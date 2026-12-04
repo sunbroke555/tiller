@@ -76,6 +76,9 @@ function selfSigned(): { combined: string; dir: string } {
 
 // ------------------------------------------------------------------ tests
 
+// Refetches after a certificate action may still be serving a mocked response.
+test.afterEach(async ({ page }) => page.unrouteAll({ behavior: 'wait' }))
+
 test.describe('certificates', () => {
   test.beforeEach(async ({ pve }) => {
     test.skip(!(await hasNode(pve)), `实验集群里没有 ${NODE}`)
@@ -236,7 +239,11 @@ test.describe('certificates', () => {
     await expect(acme.getByText('还没有配置域名。')).toBeVisible()
     await plugins.getByRole('button', { name: `更多操作：${NAME}` }).click()
     await page.getByRole('menuitem', { name: '删除' }).click()
+    const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE' &&
+      new URL(r.url()).pathname.endsWith(`/cluster/acme/plugins/${NAME}`))
     await page.getByRole('alertdialog', { name: `删除 DNS 插件 ${NAME}？` }).getByRole('button', { name: '删除' }).click()
+    expect((await deleted).ok()).toBe(true)
+    await expect(page.getByRole('alertdialog')).toBeHidden()
     await expect(plugins.getByRole('button', { name: `编辑插件 ${NAME}` })).toBeHidden()
     expect((await pve.get<{ plugin: string }[]>('/cluster/acme/plugins')).map((p) => p.plugin)).not.toContain(NAME)
   })
