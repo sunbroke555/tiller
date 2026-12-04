@@ -57,7 +57,7 @@
 | `certificates-acme` | 证书与 ACME | 2 | `/nodes/:node/certificates` | 6 | 节点证书查看、上传自定义证书、ACME 域名配置与申请/续期/吊销；数据中心 ACME 账户与插件（DNS challenge）。 |
 | `node-updates` | 更新与软件源 | 2 | `/nodes/:node/updates` | 5 | apt 刷新、可升级包列表、changelog、通过 Shell 升级、软件源启用/禁用/添加标准源。 |
 | `node-disks` | 磁盘管理 | 2 | `/nodes/:node/disks` | 8 | 磁盘列表、SMART、初始化 GPT、擦除、LVM / LVM-Thin / Directory / ZFS 创建与删除。 |
-| `storage-config` | 存储配置（数据中心 Storage） | 2 | `/datacenter/storage` | 4 | 存储定义的增删改（全部 14 种类型）及其扫描辅助（NFS/CIFS/iSCSI/LVM/ZFS/PBS）。 |
+| `storage-config` | 存储配置（数据中心 Storage） | 2 | `/datacenter/storage` | 4 | 存储定义的增删改（全部 15 种内置类型 + 第三方插件）及其扫描辅助（NFS/CIFS/iSCSI/NVMe-oF/LVM/ZFS/PBS）。 |
 | `firewall` | 防火墙（数据中心 / 节点 / 客户机 / VNet） | 2 | `/datacenter/firewall` | 8 | 通用规则编辑器、选项、安全组、别名、IPSet、日志；同一组件复用于四个层级。 |
 | `replication` | 存储复制 | 2 | `/datacenter/replication` | 4 | 复制任务增删改、立即同步、状态与日志（数据中心/节点/客户机三处视图）。 |
 | `backup-jobs` | 备份任务（计划） | 2 | `/datacenter/backup` | 7 | 计划备份任务增删改、立即运行、任务详情（包含的卷）、未备份客户机、计划模拟器。 |
@@ -281,19 +281,29 @@
 ### 2.5 Storage
 
 - **存储列表** · `storage-config/storage-defs` · P2
-  - 用户操作：全部存储定义：ID、类型、内容、路径/目标、共享、启用、节点限制、备份保留策略。
+  - 用户操作：全部存储定义：类型图标、ID、类型、内容、路径/目标、共享、启用、节点限制、备份保留策略。LVM 存储显示在其底层存储（iSCSI / NVMe-oF）下方（只嵌套一层，底层缺失或成环时留在顶层）；content=none 显示“无”；卷类型 vm-vol / vm-state / ct-vol 按名称显示（官方 9.2.36 / 9.2.40）。
   - API：`GET /storage`；`GET /storage/{storage}`
-  - 要点：参数 type 过滤。
+  - 要点：参数 type 过滤。`content-dirs` 在 libpve-storage-perl ≥ 9.1.17 返回字符串（"iso=isos,backup=dumps"），之前是对象，`parseContentDirs` 两种都接受，编辑时只读显示。
 - **添加/编辑存储** · `storage-config/storage-add-edit` · P2
   - 用户操作：类型：Directory、LVM、LVM-Thin、BTRFS、NFS、SMB/CIFS、GlusterFS(已移除)、iSCSI、CephFS、RBD、ZFS over iSCSI、ZFS、Proxmox Backup Server、ESXi。通用：ID、节点、启用、内容类型、共享、备份保留（prune-backups）、最大受保护备份数、预分配、qcow2 快照为卷链（snapshot-as-volume-chain）。
   - API：`POST /storage`；`PUT /storage/{storage}`
-  - 要点：type=dir|lvm|lvmthin|btrfs|nfs|cifs|iscsi|iscsidirect|cephfs|rbd|zfs|zfspool|pbs|esxi；类型专属字段：path、vgname、thinpool、server、export、share、username/password/domain/smbversion、portal/target、monhost/keyring/krbd/pool/namespace/fs-name/data-pool、blocksize/iscsiprovider/lio_tpg/comstar_*、datastore/fingerprint/encryption-key/master-pubkey（PBS）、skip-cert-verification（ESXi）、on-volume-remove=discard=1（LVM，libpve-storage-perl ≥ 9.1.12，`storageOnVolumeRemove`）。PBS 加密密钥 encryption-key=autogen 时返回生成的密钥，需提示用户保存（官方 PBSKeyShow）。
+  - 要点：type=dir|lvm|lvmthin|btrfs|nfs|cifs|iscsi|iscsidirect|nvmeof|cephfs|rbd|zfs|zfspool|pbs|esxi；类型专属字段：path、vgname、thinpool、server、export、share、username/password/domain/smbversion、portal/target、monhost/keyring/krbd/pool/namespace/fs-name/data-pool、blocksize/iscsiprovider/lio_tpg/comstar_*、datastore/fingerprint/encryption-key/master-pubkey（PBS）、skip-cert-verification（ESXi）、on-volume-remove=discard=1（LVM，libpve-storage-perl ≥ 9.1.12，`storageOnVolumeRemove`）。PBS 加密密钥 encryption-key=autogen 时返回生成的密钥，需提示用户保存（官方 PBSKeyShow）。
+  - PVE 9.2.26–9.3.1：
+    - 添加：类型列表分组（本地 / 网络 / SAN / 备份与导入 / 自定义插件）且可搜索（类型、名称、描述、关键字），回车选第一项。保存失败时，没有对应可见字段的字段错误并入顶部消息（官方向导回到“常规”页）。
+    - 卷类型（`storageVolumeTypes`，pve-manager ≥ 9.2.29）：内容选择器默认只有 images/rootdir；打开“按卷类型细分（高级）”后在 images 后列出 vm-vol、vm-state，在 rootdir 后列出 ct-vol（官方 9.2.30）。已使用卷类型的存储总是显示。卷类型与其通用类型同时选中时只发通用类型。iSCSI / NVMe-oF 的“直接使用”开关按 contentAllows(content, vm-vol) 判断，并保留原来的受限内容。预分配在内容允许 images（含 vm-vol / vm-state）时可用。
+    - 共享的 `StorageSelect`：content=images 时只列允许 vm-vol 的存储，rootdir 只列允许 ct-vol 的（PVE 对 content=images 也会返回只允许 vm-state 的存储）；`volumeType="vm-state"` 用于休眠 / VM 状态存储选择。缺少 content 字段的存储不过滤（向后兼容）。`storageContents()` 把卷类型映射回通用类型（存储页的内容标签页）。
+    - NVMe over Fabrics（`nvmeof`，pve-manager ≥ 9.2.38；旧版本不显示该类型）：发现 Portal（输入时即校验，无效时不发现；`GET /nodes/{node}/scan/nvmeof?portal=` 返回 subsysnqn + portals）、子系统（subsysnqn，fixed）、Portal 列表（portals，IPv4 或方括号 IPv6，可带端口）、直接使用命名空间（content images / none，默认关）、高级 fast-io-fail-tmo（-1 起，默认 120）。插件隔离属性：更新时不发 type（Tiller 更新从不发 type）。
+    - iSCSI：多路径 `managed-multipath`（`iscsiManagedMultipath`，libpve-storage-perl ≥ 9.1.19；已配置的存储总是显示），编辑时新打开会提示已激活的卷不会切换到多路径设备。Portal 去掉首尾空格；Portal 不完整（如 192.168、以 . : [ 结尾）时不扫描；换 Portal 时丢弃旧结果并清空 Target；扫描失败显示错误而不是空列表（libpve-storage-perl 9.1.14 起报错）。
+    - LVM：底层存储可选 iSCSI 和不直接提供命名空间的 NVMe-oF 存储；选了底层存储自动勾选“共享”。
+    - ESXi：编辑时服务器不可改（libpve-storage-perl 9.1.21 起后端也拒绝）。
+    - 第三方插件（`storagePluginSchemas`，pve-manager ≥ 9.2.29）：`GET /plugins/storage/plugin?origin=custom` 返回 type、display-name、content.supported/default、schema（每个属性的 JSON schema + optional/fixed/sensitive/x-advanced/x-hidden，标题 title、多行 multiline）。按官方 CustomInputPanel 生成对话框：shared 在前，其余按名称排序；保留字段（storage/nodes/disable/content/shared/prune-backups/max-protected-backups）单独处理；x-hidden 的可选属性（以及编辑时的必填属性）不显示；fixed 属性编辑时只读且不发送；sensitive 属性不回显，留空=不修改；可选布尔值等于默认值时不写入（编辑时删除）；只有插件有 nodes/disable 时才显示节点/启用；有 backup 内容且 schema 含 prune-backups 时显示备份保留（max-protected-backups 只在 schema 有时显示）。列表用 display-name 显示类型。
 - **删除存储定义** · `storage-config/storage-remove` · P2
   - 用户操作：只删配置，不删数据。
   - API：`DELETE /storage/{storage}`
+  - 要点：libpve-storage-perl ≥ 9.1.22（`storageRemoveDigest`）时带上列表的 digest，配置在此期间被改过则拒绝删除。
 - **扫描辅助** · `storage-config/storage-scan` · P2
-  - 用户操作：添加存储时扫描 NFS 导出、CIFS 共享、iSCSI target、LVM VG、LVM-thin 池、ZFS 池、PBS datastore。
-  - API：`GET /nodes/{node}/scan`；`GET /nodes/{node}/scan/nfs`；`GET /nodes/{node}/scan/cifs`；`GET /nodes/{node}/scan/iscsi`；`GET /nodes/{node}/scan/lvm`；`GET /nodes/{node}/scan/lvmthin`；`GET /nodes/{node}/scan/zfs`；`GET /nodes/{node}/scan/pbs`；`GET /nodes/{node}/storage/{storage}/identity`
+  - 用户操作：添加存储时扫描 NFS 导出、CIFS 共享、iSCSI target、NVMe/TCP 子系统、LVM VG、LVM-thin 池、ZFS 池、PBS datastore。
+  - API：`GET /nodes/{node}/scan`；`GET /nodes/{node}/scan/nfs`；`GET /nodes/{node}/scan/cifs`；`GET /nodes/{node}/scan/iscsi`；`GET /nodes/{node}/scan/lvm`；`GET /nodes/{node}/scan/lvmthin`；`GET /nodes/{node}/scan/zfs`；`GET /nodes/{node}/scan/pbs`；`GET /nodes/{node}/scan/nvmeof`；`GET /plugins/storage/plugin`；`GET /plugins/storage/plugin/{type}`；`GET /nodes/{node}/storage/{storage}/identity`
   - 要点：nfs: server；cifs: server、username、password、domain；iscsi: portal；lvmthin: vg；pbs: server、username、password、fingerprint、port。
 
 ### 2.6 Backup（备份任务）

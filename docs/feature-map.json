@@ -1729,7 +1729,7 @@
       "title": "存储配置（数据中心 Storage）",
       "phase": 2,
       "route": "/datacenter/storage",
-      "summary": "存储定义的增删改（全部 14 种类型）及其扫描辅助（NFS/CIFS/iSCSI/LVM/ZFS/PBS）。",
+      "summary": "存储定义的增删改（全部 15 种内置类型 + 第三方插件）及其扫描辅助（NFS/CIFS/iSCSI/NVMe-oF/LVM/ZFS/PBS）。",
       "features": [
         {
           "id": "storage-defs",
@@ -1766,6 +1766,9 @@
             "GET /nodes/{node}/scan/lvmthin",
             "GET /nodes/{node}/scan/zfs",
             "GET /nodes/{node}/scan/pbs",
+            "GET /nodes/{node}/scan/nvmeof",
+            "GET /plugins/storage/plugin",
+            "GET /plugins/storage/plugin/{type}",
             "GET /nodes/{node}/storage/{storage}/identity"
           ]
         }
