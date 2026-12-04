@@ -52,12 +52,12 @@ test.describe('users and tokens on the lab', { tag: '@lab' }, () => {
   test.beforeAll(async ({ pve }) => sweep(pve))
   test.afterAll(async ({ pve }) => sweep(pve))
 
-  test('create a user, set the password, edit and delete it', async ({ page, pve }) => {
+  test('create a user, set the password, edit and delete it', async ({ rootPam, page, pve }) => {
     test.setTimeout(120_000)
     const userid = `${PREFIX}u1@pve`
     await pve.post('/access/groups', { groupid: `${PREFIX}g1` })
 
-    await page.goto('/datacenter/users')
+    await page.goto(rootPam.path('/datacenter/users'))
     await page.getByRole('button', { name: '新建', exact: true }).click()
     const create = page.getByRole('dialog', { name: '新建用户' })
     await create.getByLabel('用户名').fill(`${PREFIX}u1`)
@@ -218,13 +218,13 @@ test.describe('users and tokens on the lab', { tag: '@lab' }, () => {
     expect(await pve.get<unknown[]>(`${userPath(owner)}/token`)).toEqual([])
   })
 
-  test('TFA administration: recovery keys, TOTP, edit, delete', async ({ page, pve }) => {
+  test('TFA administration: recovery keys, TOTP, edit, delete', async ({ rootPam, page, pve }) => {
     test.setTimeout(120_000)
     const userid = `${PREFIX}f1@pve`
     await pve.post('/access/users', { userid })
 
     // Recovery keys for another user from the TFA overview.
-    await page.goto('/datacenter/users/tfa')
+    await page.goto(rootPam.path('/datacenter/users/tfa'))
     await page.getByRole('button', { name: '添加', exact: true }).first().click()
     const pick = page.getByRole('dialog', { name: '添加两步验证' })
     await pick.getByRole('combobox', { name: '用户' }).click()
@@ -237,7 +237,7 @@ test.describe('users and tokens on the lab', { tag: '@lab' }, () => {
     await expect(page.locator(`[data-testid="tfa-user"][data-userid="${userid}"] [data-type="recovery"]`)).toBeVisible()
 
     // TOTP from the user's page.
-    await page.goto(`/datacenter/users/user/${encodeURIComponent(userid)}`)
+    await page.goto(rootPam.path(`/datacenter/users/user/${encodeURIComponent(userid)}`))
     const card = page.locator(`[data-testid="tfa-user"][data-userid="${userid}"]`)
     await card.getByRole('button', { name: '添加' }).click()
     await page.getByRole('dialog', { name: '添加两步验证' }).getByRole('button', { name: /验证器（TOTP）/ }).click()

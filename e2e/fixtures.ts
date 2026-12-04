@@ -207,7 +207,9 @@ export class PveApi {
   }
 
   async dispose() {
-    await this.ctx.dispose()
+    try {
+      if (this.apiBase.startsWith('/api/instances/')) await this.ctx.post('/api/auth/logout')
+    } finally { await this.ctx.dispose() }
   }
 
   async call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', apiPath: string, params?: Params): Promise<T> {
@@ -437,7 +439,7 @@ export interface RootPamLab {
  * Tiller's instance list changes; PVE is not touched.
  */
 export async function rootPamLab(): Promise<RootPamLab> {
-  const { instance, remove } = await addRootPasswordInstance()
+  const { instance, remove } = await addPasswordInstance('root@pam', env.password)
   try {
     const pve = await PveApi.forInstance(instance)
     return { instance, pve, dispose: async () => { await pve.dispose(); await remove() } }
@@ -448,10 +450,10 @@ export async function rootPamLab(): Promise<RootPamLab> {
 }
 
 // Plain fetch, not Playwright's request API: traces must not record the password.
-async function addRootPasswordInstance(): Promise<{ instance: LabInstance; remove: () => Promise<void> }> {
+export async function addPasswordInstance(userid: string, password: string): Promise<{ instance: LabInstance; remove: () => Promise<void> }> {
   const labURL = process.env.PVE_LAB_URL ?? ''
   if (!labURL || new URL(labURL).hostname === '192.168.0.6') throw new Error('拒绝连接非实验机（PVE_LAB_URL）')
-  if (!process.env.PVE_LAB_PASSWORD) throw new Error('缺少密码：先 source ~/.config/pve-web/lab.env（PVE_LAB_PASSWORD）')
+  if (!password) throw new Error(`缺少 ${userid} 的实验密码`)
   const admin = testConnection()
   const login = await fetch(env.baseURL + '/api/auth/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: admin.username, password: admin.password }),
@@ -466,18 +468,19 @@ async function addRootPasswordInstance(): Promise<{ instance: LabInstance; remov
   const created = await fetch(env.baseURL + '/api2/tiller/instances', {
     method: 'POST', headers,
     body: JSON.stringify({
-      name: 'E2E Lab root@pam', url: labURL, fingerprint: process.env.PVE_LAB_FINGERPRINT,
-      authMode: 'password', username: 'root', realm: 'pam', password: process.env.PVE_LAB_PASSWORD,
+      name: `E2E Lab ${userid}`, url: labURL, fingerprint: process.env.PVE_LAB_FINGERPRINT,
+      authMode: 'password', ...splitUser(userid), password,
     }),
   })
-  if (created.status !== 201) throw new Error(`添加 root@pam 密码实例失败：HTTP ${created.status} ${((await created.json()) as { message?: string }).message ?? ''}`)
+  if (created.status !== 201) throw new Error(`添加 ${userid} 密码实例失败：HTTP ${created.status} ${((await created.json()) as { message?: string }).message ?? ''}`)
   const { id, version } = (await created.json()) as { id: string; version: string }
   const base = `/i/${id}/${version}`
   return {
     instance: { id, version, path: (route) => base + (isRootRoute(route) ? route.slice(1) : route) },
     remove: async () => {
       const res = await fetch(`${env.baseURL}/api2/tiller/instances/${id}`, { method: 'DELETE', headers })
-      if (!res.ok && res.status !== 404) throw new Error(`删除 root@pam 密码实例失败：HTTP ${res.status}`)
+      await fetch(env.baseURL + '/api/auth/logout', { method: 'POST', headers })
+      if (!res.ok && res.status !== 404) throw new Error(`删除 ${userid} 密码实例失败：HTTP ${res.status}`)
     },
   }
 }
@@ -539,6 +542,7 @@ interface TestFixtures {
    * (the e2e server's own instance uses an API token). Added for this test
    * only and removed afterwards; open its routes with `rootPam.path(…)`.
    */
+  tester: LabInstance
   rootPam: LabInstance
 }
 
@@ -589,6 +593,10 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
 
   mobile: async ({}, use, testInfo) => use(testInfo.project.name === 'mobile'),
 
+  tester: async ({}, use) => {
+    const { instance, remove } = await addPasswordInstance(env.testerUser, env.testerPassword)
+    try { await use(instance) } finally { await remove() }
+  },
   rootPam: async ({}, use) => {
     const lab = await rootPamLab()
     try {

@@ -1,8 +1,8 @@
 import crypto from 'node:crypto'
 
-import type { Browser, Page } from '@playwright/test'
+import { request, type Page } from '@playwright/test'
 
-import { appUrl, env, expect, openPalette, splitUser, test, type PveApi } from '../fixtures'
+import { addPasswordInstance, appUrl, env, expect, labApiUrl, openPalette, test, testConnection, type PveApi } from '../fixtures'
 
 // Area shell-polish: datacenter summary, pools, tags, resource tree,
 // permission-aware actions, account (password + TOTP), consent banner,
@@ -162,20 +162,6 @@ test.describe('datacenter, pools and tags', { tag: '@lab' }, () => {
 
 // ------------------------------------------------------------ permissions
 
-async function testerPage(browser: Browser): Promise<Page> {
-  test.skip(!env.testerPassword, '缺少 PVE_LAB_TESTER_PASSWORD')
-  const ctx = await browser.newContext({ baseURL: env.baseURL, locale: 'zh-CN', storageState: { cookies: [], origins: [] } })
-  const page = await ctx.newPage()
-  try {
-    await loginForm(page, env.testerUser, env.testerPassword)
-    await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 })
-  } catch (e) {
-    await test.info().attach('tester-login', { body: await page.screenshot(), contentType: 'image/png' })
-    await ctx.close()
-    throw e
-  }
-  return page
-}
 
 test('datacenter: per-type template links and the storages counted in the total', async ({ page, pve }) => {
   const guests = await pve.guests()
@@ -223,32 +209,27 @@ test('datacenter: per-type template links and the storages counted in the total'
   await expect(usage.getByText(/^存储 · \d+ 个$/)).toBeVisible()
 })
 
-test('actions and commands are hidden without privileges', async ({ browser, pve, mobile }) => {
+test('actions and commands are hidden without privileges', async ({ tester, page, pve, mobile }) => {
   const g101 = (await pve.guests()).find((g) => g.vmid === 101)
   test.skip(!g101 || g101.status !== 'running', 'VM 101 不在运行')
-  const page = await testerPage(browser)
-  try {
-    // tester@pve: PVEAuditor on / → no VM.Console on 101.
-    await page.goto(`/guest/${g101!.node}/qemu/101`)
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(g101!.name ?? 'VM 101')
-    const bar = mobile ? page.getByRole('toolbar', { name: '操作' }) : page.locator('header')
-    await expect(page.getByRole('tabpanel')).toBeVisible()
-    await expect(bar.getByRole('button', { name: '控制台' })).toHaveCount(0)
-    // No VM.Allocate: no "create" in the palette.
-    await (await openPalette(page, mobile)).fill('创建虚拟机')
-    await expect(page.getByRole('option', { name: '创建虚拟机' })).toHaveCount(0)
-    await page.keyboard.press('Escape')
-    // No Sys.Modify: datacenter notes are read-only.
-    await page.goto('/datacenter')
-    await expect(page.getByText('数据中心备注')).toBeVisible()
-    await expect(page.locator('[data-slot="glass-card"]').filter({ hasText: '数据中心备注' }).getByRole('button', { name: '编辑' })).toHaveCount(0)
-    // My permissions page lists the ACL paths.
-    await page.goto('/account/permissions')
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('我的权限')
-    await expect(page.locator('[aria-label="/vms/100"]')).toContainText('PowerMgmt')
-  } finally {
-    await page.context().close()
-  }
+  // tester@pve: PVEAuditor on / → no VM.Console on 101.
+  await page.goto(tester.path(`/guest/${g101!.node}/qemu/101`))
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(g101!.name ?? 'VM 101')
+  const bar = mobile ? page.getByRole('toolbar', { name: '操作' }) : page.locator('header')
+  await expect(page.getByRole('tabpanel')).toBeVisible()
+  await expect(bar.getByRole('button', { name: '控制台' })).toHaveCount(0)
+  // No VM.Allocate: no "create" in the palette.
+  await (await openPalette(page, mobile)).fill('创建虚拟机')
+  await expect(page.getByRole('option', { name: '创建虚拟机' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  // No Sys.Modify: datacenter notes are read-only.
+  await page.goto(tester.path('/datacenter'))
+  await expect(page.getByText('数据中心备注')).toBeVisible()
+  await expect(page.locator('[data-slot="glass-card"]').filter({ hasText: '数据中心备注' }).getByRole('button', { name: '编辑' })).toHaveCount(0)
+  // My permissions page lists the ACL paths.
+  await page.goto(tester.path('/account/permissions'))
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('我的权限')
+  await expect(page.locator('[aria-label="/vms/100"]')).toContainText('PowerMgmt')
 })
 
 // ---------------------------------------------------------------- account
@@ -267,21 +248,7 @@ function totp(secret: string, at = Date.now(), step = 30): { code: string; count
   return { code: String(n).padStart(6, '0'), counter }
 }
 
-async function loginForm(page: Page, user: string, password: string) {
-  const { username, realm } = splitUser(user)
-  await page.goto('/login')
-  await page.getByLabel('用户名').fill(username)
-  await page.getByLabel('密码', { exact: true }).fill(password)
-  const realmBox = page.getByRole('combobox', { name: '认证域' })
-  await expect(realmBox).toBeEnabled()
-  if (!(await realmBox.textContent())?.includes(`@${realm}`)) {
-    await realmBox.click()
-    await page.getByRole('option', { name: new RegExp(`@${realm}$`) }).click()
-  }
-  await page.getByRole('button', { name: '登录', exact: true }).click()
-}
-
-test('account: change password, add TOTP, log in with it', { tag: '@lab' }, async ({ browser, pve, cleanup }) => {
+test('account: change password, add TOTP, log in with it', { tag: '@lab' }, async ({ page, pve, cleanup }) => {
   test.setTimeout(150_000) // waits for a fresh TOTP time step
   const user = 'e2e-sp-d@pve'
   const pw1 = `Start-${crypto.randomBytes(6).toString('hex')}`
@@ -294,30 +261,24 @@ test('account: change password, add TOTP, log in with it', { tag: '@lab' }, asyn
   await pve.post('/access/users', { userid: user, password: pw1, comment: 'shell-polish e2e' })
   cleanup.add(() => pve.del(`/access/users/${encodeURIComponent(user)}`))
 
-  const ctx = await browser.newContext({ baseURL: env.baseURL, locale: 'zh-CN', storageState: { cookies: [], origins: [] } })
-  cleanup.add(() => ctx.close())
-  const page = await ctx.newPage()
-  await loginForm(page, user, pw1)
-  await expect(page).not.toHaveURL(/\/login/)
+  const own = await addPasswordInstance(user, pw1)
+  cleanup.add(own.remove)
+  await page.goto(own.instance.path(`/datacenter/users/user/${encodeURIComponent(user)}`))
+  await page.getByRole('button', { name: '设置密码' }).click()
+  const password = page.getByRole('dialog', { name: '设置密码' })
+  await password.getByLabel('你的当前密码').fill(pw1)
+  await password.getByLabel(/^新密码/).fill(pw2)
+  await password.getByLabel('再次输入新密码').fill(pw2)
+  await password.getByRole('button', { name: '设置密码' }).click()
+  await expect(password).toBeHidden()
 
-  await page.goto('/account')
-  await expect(page.getByTestId('account-user')).toHaveText(user)
-
-  // Password
-  await page.getByRole('button', { name: '修改密码' }).click()
-  let dialog = page.getByRole('dialog', { name: '修改密码' })
-  await dialog.getByLabel('当前密码').fill(pw1)
-  await dialog.getByRole('textbox', { name: '新密码', exact: true }).fill(pw2)
-  await dialog.getByRole('textbox', { name: '再次输入新密码' }).fill(pw2)
-  await dialog.getByRole('button', { name: '修改密码' }).click()
-  await expect(dialog).toBeHidden()
-  await expect(page.getByText('密码已修改')).toBeVisible()
-
-  // TOTP
-  await page.getByRole('button', { name: '添加' }).first().click()
-  await page.getByRole('menuitem', { name: /验证器 App/ }).click()
-  dialog = page.getByRole('dialog', { name: /添加验证器/ })
-  await expect(dialog.getByRole('img', { name: 'TOTP 二维码' })).toBeVisible()
+  const current = await addPasswordInstance(user, pw2)
+  cleanup.add(current.remove)
+  await page.goto(current.instance.path(`/datacenter/users/user/${encodeURIComponent(user)}`))
+  const card = page.getByTestId('tfa-user')
+  await card.getByRole('button', { name: '添加' }).click()
+  await page.getByRole('dialog', { name: '添加两步验证' }).getByRole('button', { name: /验证器（TOTP）/ }).click()
+  const dialog = page.getByRole('dialog', { name: '添加验证器（TOTP）' })
   const secret = (await dialog.getByTestId('totp-secret').textContent())!.replace(/\s+/g, '')
   expect(secret).toMatch(/^[A-Z2-7]{32}$/)
   const first = totp(secret)
@@ -325,24 +286,26 @@ test('account: change password, add TOTP, log in with it', { tag: '@lab' }, asyn
   await dialog.getByLabel('当前密码').fill(pw2)
   await dialog.getByRole('button', { name: '验证并添加' }).click()
   await expect(dialog).toBeHidden()
-  const entries = page.getByRole('list', { name: '两步验证条目' })
-  await expect(entries.getByText('验证器 App')).toBeVisible()
-  await expect(page.getByText(/已开启 · 1 个第二因素/)).toBeVisible()
-
-  // Log out, log in with the new password + TOTP (wait for a fresh time step: codes are single-use).
-  await page.getByRole('button', { name: '退出登录' }).click()
-  await expect(page).toHaveURL(/\/login/)
-  await loginForm(page, user, pw2)
-  await expect(page.getByRole('heading', { name: '两步验证' })).toBeVisible()
+  await expect(card.locator('[data-type="totp"]')).toBeVisible()
+  // Tiller logs the administrator in locally. Verify the new PVE factors
+  // with PVE itself, without passing the lab password through the browser.
+  const api = await request.newContext({ baseURL: labApiUrl(), ignoreHTTPSErrors: true })
+  cleanup.add(() => api.dispose())
+  const endpoint = '/api2/json/access/ticket'
+  const start = await api.post(endpoint, { form: { username: user, password: pw2 } })
+  expect(start.status()).toBe(200)
+  const { data: challenge } = await start.json()
+  expect(challenge.ticket.startsWith('PVE:!tfa!')).toBe(true)
   let next = totp(secret)
   while (next.counter === first.counter) {
     await page.waitForTimeout(2000)
     next = totp(secret)
   }
-  await page.getByLabel(/6 位验证码/).fill(next.code)
-  await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 })
-  await page.goto('/account')
-  await expect(page.getByTestId('account-user')).toHaveText(user)
+  const login = await api.post(endpoint, { form: { username: user, 'tfa-challenge': challenge.ticket, password: `totp:${next.code}` } })
+  expect(login.status()).toBe(200)
+  const { data } = await login.json()
+  expect(data.username).toBe(user)
+  expect(data.ticket.startsWith('PVE:' + user + ':')).toBe(true)
 })
 
 // --------------------------------------------------------- login & session
@@ -371,19 +334,18 @@ test('instance consent text must be accepted before using that instance', async 
 
 test.describe('logged out', () => {
   test.use({ storageState: { cookies: [], origins: [] } })
-
-  test('a leftover expired session says why the user has to log in again', async ({ page }) => {
-    await page.goto('/login')
-    await page.evaluate(() => {
-      localStorage.setItem(
-        'tiller:session',
-        JSON.stringify({ username: 'root@pam', csrfToken: 'x', ticketIssuedAt: Date.now() - 3 * 3600_000 }),
-      )
-      document.cookie = 'tiller-session=1; Path=/'
-    })
+  test('a stale Tiller session requires login before opening the requested instance', async ({ page, context }) => {
+    await context.addCookies([{ name: 'TillerSession', value: 'expired-session', url: env.baseURL }])
     await page.goto('/datacenter')
-    await expect(page).toHaveURL(/\/login\?next=%2Fdatacenter/)
-    await expect(page.getByText('登录已过期，请重新登录')).toBeVisible()
+    await expect(page.getByRole('heading', { name: '登录 Tiller' })).toBeVisible()
+    expect((await (await page.request.get('/api/auth/session')).json()).session).toBeNull()
+    await expect(page.getByRole('heading', { name: '数据中心', exact: true })).toHaveCount(0)
+    const admin = testConnection()
+    await page.getByLabel('用户名').fill(admin.username)
+    await page.getByLabel('密码', { exact: true }).fill(admin.password)
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await expect(page).toHaveURL(appUrl('/datacenter'))
+    await expect(page.getByRole('heading', { name: '数据中心', exact: true }).first()).toBeVisible()
   })
 })
 

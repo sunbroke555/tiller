@@ -210,11 +210,11 @@ test.describe('lxc-config', { tag: '@lab' }, () => {
     expect((await configOf(pve, a)()).mp0).toBeUndefined()
   })
 
-  test('设备直通', async ({ page, pve, cleanup }) => {
+  test('设备直通', async ({ rootPam, page, pve, cleanup }) => {
     const vmid = await createCt(pve, 'e2e-lxc-dev')
     cleanup.guest(vmid)
     const cfg = configOf(pve, vmid)
-    await page.goto(`/guest/${pve.node}/lxc/${vmid}/resources`)
+    await page.goto(rootPam.path(`/guest/${pve.node}/lxc/${vmid}/resources`))
     await page.getByRole('button', { name: '添加设备' }).click()
     await dialog(page).getByLabel('设备路径').fill('/dev/null')
     await dialog(page).getByLabel('容器内 GID').fill('104')
@@ -312,11 +312,11 @@ test.describe('lxc-config', { tag: '@lab' }, () => {
     await pve.waitForGuest(vmid, (g) => g.name === 'e2e-lxc-dns-renamed')
   })
 
-  test('选项：开关、启动顺序、特性、环境变量', async ({ page, pve, cleanup }) => {
+  test('选项：开关、启动顺序、特性、环境变量', async ({ rootPam, page, pve, cleanup }) => {
     const vmid = await createCt(pve, 'e2e-lxc-opt')
     cleanup.guest(vmid)
     const cfg = configOf(pve, vmid)
-    await page.goto(`/guest/${pve.node}/lxc/${vmid}/options`)
+    await page.goto(rootPam.path(`/guest/${pve.node}/lxc/${vmid}/options`))
     const panel = page.getByRole('tabpanel', { name: '选项' })
     await expect(row(panel, '非特权容器')).toHaveCount(0) // read-only: not a button
     await expect(panel.getByText('非特权容器')).toBeVisible()
@@ -363,13 +363,13 @@ test.describe('lxc-config', { tag: '@lab' }, () => {
     await expect.poll(async () => (await cfg()).timezone).toBe('host')
   })
 
-  test('运行中：待生效的更改可以撤销', async ({ page, pve, cleanup }) => {
+  test('运行中：待生效的更改可以撤销', async ({ rootPam, page, pve, cleanup }) => {
     test.setTimeout(150_000) // starts the container
     const vmid = await createCt(pve, 'e2e-lxc-pend')
     cleanup.guest(vmid)
     await pve.run('POST', `/nodes/${pve.node}/lxc/${vmid}/status/start`)
     await pve.waitForGuest(vmid, (g) => g.status === 'running')
-    await page.goto(`/guest/${pve.node}/lxc/${vmid}/options`)
+    await page.goto(rootPam.path(`/guest/${pve.node}/lxc/${vmid}/options`))
     const panel = page.getByRole('tabpanel', { name: '选项' })
 
     await row(panel, '特性').click()
@@ -390,7 +390,7 @@ test.describe('lxc-config', { tag: '@lab' }, () => {
       .toEqual([])
 
     // Memory is hot-applied: no pending entry.
-    await page.goto(`/guest/${pve.node}/lxc/${vmid}/resources`)
+    await page.goto(rootPam.path(`/guest/${pve.node}/lxc/${vmid}/resources`))
     const res = page.getByRole('tabpanel', { name: '资源' })
     await row(res, '内存').click()
     await dialog(page).getByRole('textbox', { name: '内存', exact: true }).fill('80')
