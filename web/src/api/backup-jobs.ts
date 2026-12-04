@@ -38,7 +38,8 @@ export interface BackupJob {
   pool?: string
   mode?: 'snapshot' | 'suspend' | 'stop'
   compress?: string
-  'notification-mode'?: 'auto' | 'legacy-sendmail' | 'notification-system'
+  /** 'none' since pve-manager 9.2.27. */
+  'notification-mode'?: 'auto' | 'legacy-sendmail' | 'notification-system' | 'none'
   mailto?: string
   mailnotification?: 'always' | 'failure'
   'prune-backups'?: PropObject | string

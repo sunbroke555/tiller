@@ -133,10 +133,18 @@ export function agentEnabled(agent: string | number | undefined | null): boolean
 export type BackupMode = 'snapshot' | 'suspend' | 'stop'
 /** "0" = no compression (API value). */
 export type BackupCompress = 'zstd' | 'lzo' | 'gzip' | '0'
-export type NotificationMode = 'notification-system' | 'legacy-sendmail'
+/** 'none' (pve-manager 9.2.27): no notification for this backup only. */
+export type NotificationMode = 'notification-system' | 'legacy-sendmail' | 'none'
 export type PbsChangeDetection = 'data' | 'metadata' | 'legacy'
 
-export const NOTES_TEMPLATE_VARS = ['guestname', 'vmid', 'node', 'cluster'] as const
+/** Variables of the notes template; {{uid}} (the guest's unique ID) needs pve-manager 9.2.33. */
+export const NOTES_TEMPLATE_VARS = ['guestname', 'vmid', 'node', 'cluster', 'uid'] as const
+export type NotesTemplateVar = (typeof NOTES_TEMPLATE_VARS)[number]
+
+/** The variables to offer: uid only where PVE knows it. */
+export function notesTemplateVars(withUid: boolean): readonly NotesTemplateVar[] {
+  return withUid ? NOTES_TEMPLATE_VARS : NOTES_TEMPLATE_VARS.filter((v) => v !== 'uid')
+}
 
 /** Like PVE.Utils.escapeNotesTemplate: "\" → "\\", newline → "\n". */
 export function escapeNotesTemplate(value: string): string {
@@ -187,6 +195,7 @@ export function notificationModeFromDefaults(d: Pick<VzdumpDefaults, 'notificati
   const mode = d?.['notification-mode'] ?? 'auto'
   if (mode === 'legacy-sendmail') return 'legacy-sendmail'
   if (mode === 'notification-system') return 'notification-system'
+  if (mode === 'none') return 'none'
   return d?.mailto ? 'legacy-sendmail' : 'notification-system'
 }
 

@@ -4,6 +4,7 @@ import type { BackupJob } from '@/api/backup-jobs'
 
 import {
   defaultJobForm,
+  describeNotification,
   describeSchedule,
   describeSelection,
   includeReasonLabel,
@@ -195,6 +196,11 @@ describe('job form', () => {
   it('maps "auto" notification mode like the official panel', () => {
     expect(jobFormFromJob({ id: 'a', mailto: 'x@y.z' }).notificationMode).toBe('legacy-sendmail')
     expect(jobFormFromJob({ id: 'a' }).notificationMode).toBe('notification-system')
+    expect(jobFormFromJob({ id: 'a', 'notification-mode': 'none', mailto: 'x@y.z' }).notificationMode).toBe('none')
+    const none = jobParams(form({ notificationMode: 'none', mailto: 'a@b.c' }), { original: null, pbs: false })
+    expect(none['notification-mode']).toBe('none')
+    expect(none).not.toHaveProperty('mailto')
+    expect(describeNotification({ 'notification-mode': 'none', mailto: 'a@b.c' })).toBe('不发送通知')
     expect(jobFormFromJob({ id: 'a', compress: '1' }).compress).toBe('lzo')
     expect(jobFormFromJob({ id: 'a' }).compress).toBe('0')
   })

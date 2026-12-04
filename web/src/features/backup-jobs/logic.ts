@@ -274,7 +274,8 @@ export function jobFormFromJob(job: BackupJob): JobForm {
     // The schema default is no compression.
     compress: compress && COMPRESS.includes(compress) ? compress : '0',
     // Like BackupNotificationOptions.onSetValues: "auto" without mailto is the notification system.
-    notificationMode: (notif === 'auto' && !job.mailto) || notif === 'notification-system' ? 'notification-system' : 'legacy-sendmail',
+    notificationMode:
+      notif === 'none' ? 'none' : (notif === 'auto' && !job.mailto) || notif === 'notification-system' ? 'notification-system' : 'legacy-sendmail',
     mailto: job.mailto ?? '',
     mailnotification: job.mailnotification ?? 'always',
     retention: retentionFromJob(job['prune-backups']),
@@ -495,6 +496,7 @@ export function volumeKey(id: string): string {
 
 export function describeNotification(job: Pick<BackupJob, 'notification-mode' | 'mailto' | 'mailnotification'>): string {
   const mode = job['notification-mode'] ?? 'auto'
+  if (mode === 'none') return '不发送通知'
   if ((mode === 'auto' && !job.mailto) || mode === 'notification-system') return '使用全局通知设置'
   const when = job.mailnotification === 'failure' ? '失败时' : '总是'
   return `${when}发送邮件${job.mailto ? `到 ${job.mailto}` : '（未设置收件人）'}`
