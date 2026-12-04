@@ -70,7 +70,21 @@ export interface SdnZone extends SdnPendingFields {
   'advertise-subnets'?: number
   'disable-arp-nd-suppression'?: number
   'rt-import'?: string
+  /** Simple zones: own VRF "vrf_<zone>" (PVE 9.2.34+, gate sdnZoneVrf). */
+  'dedicated-vrf'?: number
+  /** Conntrack zone of the dedicated VRF, assigned by PVE (read-only). */
+  'ct-zone'?: number
+  /** Simple zones with a dedicated VRF: static routes "prefix=…,via=…,iface=…,distance=…". */
+  route?: string[] | string
   [key: string]: unknown
+}
+
+/** One static route of a simple zone (pve-sdn-static-route). */
+export interface StaticRoute {
+  prefix: string
+  via?: string
+  iface?: string
+  distance?: number
 }
 
 export interface SdnVnet extends SdnPendingFields {
@@ -175,6 +189,8 @@ export type FabricProtocol = 'openfabric' | 'ospf' | 'wireguard' | 'bgp'
 export interface SdnFabric extends SdnPendingFields {
   id: string
   protocol: FabricProtocol
+  /** OSPF / BGP: simple zone whose dedicated VRF holds the fabric (set on create only; PVE 9.2.34+). */
+  zone?: string
   ip_prefix?: string
   ip6_prefix?: string
   hello_interval?: number
@@ -284,15 +300,34 @@ export interface FabricRoute {
 }
 
 export interface FabricNeighbor {
-  neighbor: string
+  /** IP / hostname; WireGuard: current endpoint with port, omitted without a known endpoint. */
+  neighbor?: string
   status?: string
+  /** OSPF, OpenFabric, BGP. */
   uptime?: string
+  // WireGuard only (PVE 9.2.34+ documents them; every one may be omitted).
+  /** "<node>[ (<interface>)]", omitted for peers outside the fabric config. */
+  name?: string
+  interface?: string
+  'public-key'?: string
+  /** Comma-separated CIDRs. */
+  'allowed-ips'?: string
+  /** UNIX time of the last handshake. */
+  'latest-handshake'?: number
+  'bytes-rx'?: number
+  'bytes-tx'?: number
+  /** Seconds, omitted when disabled. */
+  'persistent-keepalive'?: number
 }
 
 export interface FabricInterface {
   name: string
   state?: string
+  /** Point-to-Point, Broadcast …; omitted for a missing WireGuard interface. */
   type?: string
+  /** WireGuard only. */
+  'public-key'?: string
+  'listen-port'?: number
 }
 
 // ------------------------------------------------------------------- keys
@@ -324,6 +359,21 @@ const PENDING = { pending: 1 } as const
 
 export function useSdnZones() {
   return useQuery({ queryKey: sdnKeys.zones(), queryFn: ({ signal }) => get<SdnZone[]>('/cluster/sdn/zones', PENDING, { signal }) })
+}
+
+/**
+ * Applied simple zones with a dedicated VRF (the VRF picker of the node
+ * network dialog); `vrf` is "vrf_<zone>".
+ */
+export function useSdnVrfZones(opts: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: [...sdnKeys.zones(), 'running'],
+    queryFn: ({ signal }) => get<SdnZone[]>('/cluster/sdn/zones', { running: 1, type: 'simple' }, { signal }),
+    select: (zones) => zones.filter((z) => z.type === 'simple' && !!z['dedicated-vrf']).map((z) => ({ ...z, vrf: `vrf_${z.zone}` })),
+    enabled: opts.enabled ?? true,
+    retry: false,
+    staleTime: 30_000,
+  })
 }
 
 export function useSdnVnets() {
@@ -461,7 +511,7 @@ export function useNodeInterfaces(node: string | undefined) {
   return useQuery({
     queryKey: [...queryKeys.node(node ?? ''), 'network-list', 'all'],
     queryFn: async ({ signal }) => {
-      const list = await get<{ iface: string; type: string; cidr?: string; cidr6?: string }[]>(p`/nodes/${node ?? ''}/network`, undefined, { signal })
+      const list = await get<{ iface: string; type: string; cidr?: string; cidr6?: string; 'link-type'?: string }[]>(p`/nodes/${node ?? ''}/network`, undefined, { signal })
       return [...list].sort((a, b) => a.iface.localeCompare(b.iface, undefined, { numeric: true }))
     },
     enabled: !!node,

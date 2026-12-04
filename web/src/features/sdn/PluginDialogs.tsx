@@ -257,8 +257,14 @@ export function IpamDialog({ open, onOpenChange, type, ipam }: { open: boolean; 
           <FormField label="URL" name="url" required error={err('url')} hint={type === 'netbox' ? '例如 https://netbox.example/api' : '例如 https://phpipam.example/api/<应用 ID>'}>
             <FieldInput value={f.text('url')} onChange={(e) => f.set('url', e.target.value)} autoComplete="off" />
           </FormField>
-          <FormField label="令牌" name="token" required error={err('token')}>
-            <FieldInput type="password" value={f.text('token')} onChange={(e) => f.set('token', e.target.value)} autoComplete="off" />
+          <FormField label="令牌" name="token" required={create} error={err('token')} hint={create ? undefined : '不会显示已保存的令牌；留空保持不变'}>
+            <FieldInput
+              type="password"
+              value={f.text('token')}
+              onChange={(e) => f.set('token', e.target.value)}
+              placeholder={create ? undefined : '不修改'}
+              autoComplete="new-password"
+            />
           </FormField>
           {type === 'phpipam' && (
             <FormField label="Section" name="section" required error={err('section')}>
@@ -304,8 +310,14 @@ export function DnsDialog({ open, onOpenChange, dns }: { open: boolean; onOpenCh
       <FormField label="URL" name="url" required error={err('url')} hint="例如 http://pdns.example:8081/api/v1/servers/localhost">
         <FieldInput value={f.text('url')} onChange={(e) => f.set('url', e.target.value)} autoComplete="off" />
       </FormField>
-      <FormField label="API 密钥" name="key" required error={err('key')}>
-        <FieldInput type="password" value={f.text('key')} onChange={(e) => f.set('key', e.target.value)} autoComplete="off" />
+      <FormField label="API 密钥" name="key" required={create} error={err('key')} hint={create ? undefined : '不会显示已保存的密钥；留空保持不变'}>
+        <FieldInput
+          type="password"
+          value={f.text('key')}
+          onChange={(e) => f.set('key', e.target.value)}
+          placeholder={create ? undefined : '不修改'}
+          autoComplete="new-password"
+        />
       </FormField>
       <FormRow>
         <FormField label="TTL" name="ttl" error={err('ttl')}>

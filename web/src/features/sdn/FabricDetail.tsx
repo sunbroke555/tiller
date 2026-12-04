@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react'
 import { Pencil, Plus, Server, Trash2, Waypoints } from 'lucide-react'
 
 import { p } from '@/api/client'
-import { deleteFabric, deleteFabricNode, useNodeSdn, useSdnFabrics, type FabricInterface, type FabricNeighbor, type FabricRoute, type SdnFabricNode } from '@/api/sdn'
+import { deleteFabric, deleteFabricNode, useNodeSdn, useSdnFabrics, type FabricInterface, type FabricNeighbor, type FabricProtocol, type FabricRoute, type SdnFabricNode } from '@/api/sdn'
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState, LoadingRows } from '@/components/QueryState'
 import { Button } from '@/components/ui/button'
@@ -14,7 +14,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { tryParsePropertyString } from '@/lib/propstring'
 
 import { FabricDialog, FabricNodeDialog } from './FabricDialogs'
-import { nodeInterfaces, parseRedistribute, protocolLabel } from './model'
+import { fabricRuntimeRows, nodeInterfaces, parseRedistribute, protocolLabel } from './model'
 import { sdnHref } from './nav'
 import { byState, effective } from './pending'
 import { Chip, DeleteDialog, Fact, FactGrid, ListBody, Mono, ObjectRow, PendingChanges, PendingChip, SdnCard, useDialog, useSdnCanEdit } from './ui'
@@ -47,6 +47,7 @@ export function FabricDetail({ id }: { id: string }) {
       </div>
     )
   }
+  const allNodes = (fabrics.data?.nodes ?? []).map(effective)
   const alive = raw.state !== 'deleted'
   const members = nodes.filter((n) => n.raw.state !== 'deleted').map((n) => n.eff.node_id)
   const redistribute = parseRedistribute(fabric.redistribute)
@@ -93,6 +94,7 @@ export function FabricDetail({ id }: { id: string }) {
         )}
         <FactGrid>
           <Fact label="协议">{protocolLabel(fabric.protocol)}</Fact>
+          {fabric.zone && <Fact label="VRF Zone">{`${fabric.zone}（vrf_${fabric.zone}）`}</Fact>}
           <Fact label="IPv4 前缀">{fabric.ip_prefix}</Fact>
           {fabric.protocol !== 'ospf' && <Fact label="IPv6 前缀">{fabric.ip6_prefix}</Fact>}
           {fabric.protocol === 'openfabric' && <Fact label="Hello / CSNP 间隔">{`${fabric.hello_interval ?? 3} / ${fabric.csnp_interval ?? 10} 秒`}</Fact>}
@@ -162,14 +164,14 @@ export function FabricDetail({ id }: { id: string }) {
         </ListBody>
       </SdnCard>
 
-      {raw.state !== 'new' && members.length > 0 && <FabricRuntime fabric={fabric.id} members={members} />}
+      {raw.state !== 'new' && members.length > 0 && <FabricRuntime fabric={fabric.id} protocol={fabric.protocol} members={members} />}
 
       {dialog.shown?.kind === 'edit' && <FabricDialog open={dialog.isOpen} onOpenChange={dialog.onOpenChange} protocol={fabric.protocol} fabric={fabric} />}
       {dialog.shown?.kind === 'delete' && (
         <DeleteDialog open={dialog.isOpen} onOpenChange={dialog.onOpenChange} what=" Fabric" name={fabric.id} isNew={false} run={() => deleteFabric(fabric.id)} />
       )}
       {dialog.shown?.kind === 'add-node' && (
-        <FabricNodeDialog open={dialog.isOpen} onOpenChange={dialog.onOpenChange} fabric={fabric} members={members} siblings={nodes.map((n) => n.eff)} />
+        <FabricNodeDialog open={dialog.isOpen} onOpenChange={dialog.onOpenChange} fabric={fabric} members={members} siblings={nodes.map((n) => n.eff)} allNodes={allNodes} />
       )}
       {dialog.shown?.kind === 'edit-node' && (
         <FabricNodeDialog
@@ -179,6 +181,7 @@ export function FabricDetail({ id }: { id: string }) {
           node={dialog.shown.node}
           members={members}
           siblings={nodes.map((n) => n.eff)}
+          allNodes={allNodes}
         />
       )}
       {dialog.shown?.kind === 'delete-node' && (
@@ -197,7 +200,7 @@ export function FabricDetail({ id }: { id: string }) {
 
 type RuntimeTab = 'routes' | 'neighbors' | 'interfaces'
 
-function FabricRuntime({ fabric, members }: { fabric: string; members: string[] }) {
+function FabricRuntime({ fabric, protocol, members }: { fabric: string; protocol: FabricProtocol; members: string[] }) {
   const online = useOnlineNodes()
   const nodes = online.filter((n) => members.includes(n))
   const [picked, setPicked] = useState<string>()
@@ -207,9 +210,15 @@ function FabricRuntime({ fabric, members }: { fabric: string; members: string[] 
   const neighbors = useNodeSdn<FabricNeighbor[]>(node, p`/nodes/${node ?? ''}/sdn/fabrics/${fabric}/neighbors`, ['fabrics', fabric, 'neighbors'], tab === 'neighbors')
   const ifaces = useNodeSdn<FabricInterface[]>(node, p`/nodes/${node ?? ''}/sdn/fabrics/${fabric}/interfaces`, ['fabrics', fabric, 'interfaces'], tab === 'interfaces')
   const q = tab === 'routes' ? routes : tab === 'neighbors' ? neighbors : ifaces
+  const rows = fabricRuntimeRows(protocol, tab, q.data ?? [])
 
   return (
-    <SdnCard title="节点上的运行状态" summary="FRR 报告的路由、邻居和接口" testId="sdn-fabric-runtime">
+    <SdnCard
+      title="节点上的运行状态"
+      summary={protocol === 'wireguard' ? 'WireGuard 报告的路由、对端和接口' : 'FRR 报告的路由、邻居和接口'}
+      testId="sdn-fabric-runtime"
+      {...(node ? { onRefresh: () => void q.refetch(), refreshing: q.isFetching } : {})}
+    >
       <div className="grid gap-3 px-(--card-p) py-3">
         <NodePicker nodes={nodes} value={node} onChange={setPicked} />
         <ToggleGroup type="single" variant="outline" size="sm" value={tab} onValueChange={(v) => v && setTab(v as RuntimeTab)} aria-label="视图" className="w-max">
@@ -217,7 +226,7 @@ function FabricRuntime({ fabric, members }: { fabric: string; members: string[] 
             路由
           </ToggleGroupItem>
           <ToggleGroupItem value="neighbors" className="px-3 text-xs pointer-coarse:h-9">
-            邻居
+            {protocol === 'wireguard' ? '对端' : '邻居'}
           </ToggleGroupItem>
           <ToggleGroupItem value="interfaces" className="px-3 text-xs pointer-coarse:h-9">
             接口
@@ -230,33 +239,27 @@ function FabricRuntime({ fabric, members }: { fabric: string; members: string[] 
         <LoadingRows rows={2} className="px-(--card-p) pb-3" />
       ) : q.error ? (
         <ErrorState error={q.error} onRetry={() => void q.refetch()} compact />
-      ) : !q.data?.length ? (
-        <p className="px-(--card-p) pb-4 text-sm text-muted-foreground">没有数据（应用配置后 FRR 建立邻居需要几秒）。</p>
+      ) : !rows.length ? (
+        <p className="px-(--card-p) pb-4 text-sm text-muted-foreground">没有数据（应用配置后建立邻居需要几秒）。</p>
       ) : (
         <ul className="divide-y divide-border/60 border-t border-border/60" aria-label="运行状态">
-          {tab === 'routes' &&
-            routes.data?.map((r) => (
-              <li key={r.route} className="flex flex-wrap gap-x-3 px-(--card-p) py-2 text-sm">
-                <Mono>{r.route}</Mono>
-                <span className="text-xs text-muted-foreground">经 {(r.via ?? []).join(', ') || '—'}</span>
-              </li>
-            ))}
-          {tab === 'neighbors' &&
-            neighbors.data?.map((n) => (
-              <li key={n.neighbor} className="flex flex-wrap gap-x-3 px-(--card-p) py-2 text-sm">
-                <Mono>{n.neighbor}</Mono>
-                <span className="text-xs">{n.status}</span>
-                {n.uptime && <span className="text-xs text-muted-foreground">已连接 {n.uptime}</span>}
-              </li>
-            ))}
-          {tab === 'interfaces' &&
-            ifaces.data?.map((i) => (
-              <li key={i.name} className="flex flex-wrap gap-x-3 px-(--card-p) py-2 text-sm">
-                <Mono>{i.name}</Mono>
-                <span className="text-xs">{i.state}</span>
-                {i.type && <span className="text-xs text-muted-foreground">{i.type}</span>}
-              </li>
-            ))}
+          {rows.map((r, i) => (
+            <li key={`${r.title}-${i}`} className="grid gap-0.5 px-(--card-p) py-2 text-sm">
+              <span className="flex flex-wrap items-baseline gap-x-3">
+                <Mono>{r.title}</Mono>
+                {r.status && <span className="text-xs">{r.status}</span>}
+              </span>
+              {r.facts.length > 0 && (
+                <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                  {r.facts.map((f) => (
+                    <span key={f.label} className="min-w-0 break-all">
+                      {f.label} <span className="text-foreground/80">{f.value}</span>
+                    </span>
+                  ))}
+                </span>
+              )}
+            </li>
+          ))}
         </ul>
       )}
     </SdnCard>

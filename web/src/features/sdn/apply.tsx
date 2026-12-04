@@ -111,7 +111,7 @@ export function ApplyActions({ pending, compact }: { pending: number; compact?: 
         description={
           <>
             会把{pending > 0 ? ` ${pending} 项` : '所有'}未应用的 SDN 配置写到每个节点并重新加载网络（ifreload）。
-            节点上尚未应用的本地网络改动也会一起生效。
+            节点上尚未应用的本地网络改动也会一起生效。后端的警告（如 Zone VRF 缺少 proxmox-firewall、conntrack 隔离）会让任务以“警告”结束，可在任务日志里查看。
           </>
         }
         confirmLabel="应用"
