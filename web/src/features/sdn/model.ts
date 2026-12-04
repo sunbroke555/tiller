@@ -864,6 +864,9 @@ export function fabricUpdateParams(before: SdnFabric, form: FabricForm): Params 
 
 // ---------------------------------------------------------------- fabric nodes
 
+/** OSPF interface network types (Fabrics.pm). */
+export const OSPF_NETWORK_TYPES = ['broadcast', 'non-broadcast', 'point-to-multipoint', 'point-to-point'] as const
+
 export interface FabricInterfaceForm {
   name: string
   ip: string
@@ -874,11 +877,13 @@ export interface FabricInterfaceForm {
   listen_port: string
   /** WireGuard only (PVE 9.2.34+): 1280–65535, unset = 1500 of ifupdown2. */
   mtu: string
+  /** OSPF only: broadcast, non-broadcast, point-to-multipoint, point-to-point; empty = FRR default. */
+  network_type: string
   /** Other keys of the property string, kept as they are (WireGuard public_key …). */
   extra: Record<string, string>
 }
 
-const IFACE_KNOWN = ['name', 'ip', 'ip6', 'hello_multiplier', 'listen_port', 'mtu'] as const
+const IFACE_KNOWN = ['name', 'ip', 'ip6', 'hello_multiplier', 'listen_port', 'mtu', 'network_type'] as const
 
 export function parseFabricInterface(s: string): FabricInterfaceForm {
   const m = tryParsePropertyString(s)
@@ -891,6 +896,7 @@ export function parseFabricInterface(s: string): FabricInterfaceForm {
     hello_multiplier: m.hello_multiplier ?? '',
     listen_port: m.listen_port ?? '',
     mtu: m.mtu ?? '',
+    network_type: m.network_type ?? '',
     extra,
   }
 }
@@ -904,6 +910,7 @@ export function formatFabricInterface(protocol: FabricProtocol, i: FabricInterfa
   if (protocol === 'openfabric' || protocol === 'ospf' || protocol === 'wireguard') add('ip', i.ip)
   if (protocol === 'openfabric' || protocol === 'wireguard') add('ip6', i.ip6)
   if (protocol === 'openfabric') add('hello_multiplier', i.hello_multiplier)
+  if (protocol === 'ospf') add('network_type', i.network_type)
   if (protocol === 'wireguard') {
     add('listen_port', i.listen_port)
     add('mtu', i.mtu)
@@ -1022,7 +1029,7 @@ export function newWireguardInterface(
   const ports = new Set([...usedPorts, ...current.map((i) => Number(i.listen_port)).filter((x) => Number.isFinite(x))])
   let port = 51820
   while (ports.has(port)) port++
-  return { name: `wg${n}`, ip: '', ip6: '', hello_multiplier: '', listen_port: String(port), mtu: withMtu ? '1420' : '', extra: {} }
+  return { name: `wg${n}`, ip: '', ip6: '', hello_multiplier: '', listen_port: String(port), mtu: withMtu ? '1420' : '', network_type: '', extra: {} }
 }
 
 /** Interface names / listen ports a node already uses in other WireGuard fabrics. */

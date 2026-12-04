@@ -24,6 +24,7 @@ import {
   ipamForm,
   ipamUpdateParams,
   newWireguardInterface,
+  formatFabricInterface,
   parseFabricInterface,
   parseStaticRoutes,
   routeForm,
@@ -324,5 +325,16 @@ describe('fabric runtime rows', () => {
       facts: [{ label: '已连接', value: '1h' }],
     })
     expect(fabricRuntimeRows('ospf', 'routes', [{ route: '10.0.0.0/24', via: ['10.1.0.1', '10.1.0.2'] }])[0]!.facts[0]!.value).toBe('10.1.0.1, 10.1.0.2')
+  })
+})
+
+describe('OSPF interface network type', () => {
+  it('round-trips network_type for OSPF only', () => {
+    const i = parseFabricInterface('name=ens19,ip=10.0.0.1/31,network_type=point-to-point')
+    expect(i.network_type).toBe('point-to-point')
+    expect(i.extra).toEqual({})
+    expect(formatFabricInterface('ospf', i)).toBe('name=ens19,ip=10.0.0.1/31,network_type=point-to-point')
+    expect(formatFabricInterface('openfabric', i)).toBe('name=ens19,ip=10.0.0.1/31')
+    expect(formatFabricInterface('ospf', { ...i, network_type: '' })).toBe('name=ens19,ip=10.0.0.1/31')
   })
 })

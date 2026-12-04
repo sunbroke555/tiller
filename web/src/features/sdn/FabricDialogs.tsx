@@ -28,6 +28,7 @@ import { tryParsePropertyString } from '@/lib/propstring'
 
 import {
   FABRIC_FIELDS,
+  OSPF_NETWORK_TYPES,
   REDISTRIBUTE_SOURCES,
   fabricCreateParams,
   fabricForm,
@@ -222,7 +223,7 @@ export function FabricDialog({
 
 // -------------------------------------------------------------------- node
 
-const EMPTY_IFACE: FabricInterfaceForm = { name: '', ip: '', ip6: '', hello_multiplier: '', listen_port: '', mtu: '', extra: {} }
+const EMPTY_IFACE: FabricInterfaceForm = { name: '', ip: '', ip6: '', hello_multiplier: '', listen_port: '', mtu: '', network_type: '', extra: {} }
 
 export function FabricNodeDialog({
   open,
@@ -441,6 +442,15 @@ export function FabricNodeDialog({
                           onChange={(e) => setIface(i, { hello_multiplier: e.target.value })}
                           inputMode="numeric"
                           placeholder="Hello 倍数（10）"
+                        />
+                      )}
+                      {protocol === 'ospf' && (
+                        <SelectField
+                          aria-label={`接口 ${i + 1} 网络类型`}
+                          value={iface.network_type || undefined}
+                          onValueChange={(v) => setIface(i, { network_type: v ?? '' })}
+                          emptyOption="网络类型（默认）"
+                          options={OSPF_NETWORK_TYPES.map((t) => ({ value: t, label: t }))}
                         />
                       )}
                       {protocol === 'wireguard' && (
