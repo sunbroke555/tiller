@@ -2,12 +2,29 @@
 // fields of its type, like the official PVE.sdn.zones.*InputPanel.
 
 import { useMemo, useState } from 'react'
+import { Plus, Trash2 } from 'lucide-react'
 
+import { usePveFeature } from '@/api/pve-features'
 import { createSdnObject, updateSdnObject, useSdnControllers, useSdnDns, useSdnFabrics, useSdnIpams, type SdnZone, type ZoneType } from '@/api/sdn'
 import { FieldInput, FormDialog, FormField, FormRow, FormSection, SelectField, SwitchField } from '@/components/form'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { NodeChips } from '@/features/storage-config/fields'
 
-import { splitList, str, validateZone, zoneCreateParams, zoneForm, zoneTypeLabel, zoneUpdateParams, type FormValues } from './model'
+import {
+  EMPTY_ROUTE,
+  parseStaticRoutes,
+  routeForm,
+  splitList,
+  str,
+  validateZone,
+  zoneCreateParams,
+  zoneForm,
+  zoneTypeLabel,
+  zoneUpdateParams,
+  type FormValues,
+  type RouteForm,
+} from './model'
 import { effective } from './pending'
 import { sdnWrite } from './ui'
 
@@ -24,9 +41,13 @@ export function ZoneDialog({
   zone?: SdnZone
 }) {
   const create = !zone
-  const [form, setForm] = useState<FormValues>(() => zoneForm(zone, type))
+  // Dedicated VRF and static routes of simple zones need PVE 9.2.34+.
+  const vrf = usePveFeature('sdnZoneVrf') === 'supported' && type === 'simple'
+  const [form, setForm] = useState<FormValues>(() => zoneForm(zone, type, { vrf: true }))
+  const [routes, setRoutes] = useState<RouteForm[]>(() => parseStaticRoutes(zone?.route).map(routeForm))
   const [touched, setTouched] = useState(false)
-  const errors = validateZone(type, form, create)
+  const opts = { vrf, routes }
+  const errors = validateZone(type, form, create, opts)
   const set = (k: string, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }))
   const text = (k: string) => str(form[k])
   const err = (k: string) => (touched ? errors[k] : undefined)
@@ -53,9 +74,9 @@ export function ZoneDialog({
         setTouched(true)
         if (Object.keys(errors).length) throw new Error('请检查标红的字段')
         if (create) {
-          await sdnWrite(createSdnObject('zones', zoneCreateParams(type, form)), `添加 Zone ${text('zone')}`)
+          await sdnWrite(createSdnObject('zones', zoneCreateParams(type, form, opts)), `添加 Zone ${text('zone')}`)
         } else {
-          const params = zoneUpdateParams(zone, form)
+          const params = zoneUpdateParams(zone, form, opts)
           if (params) await sdnWrite(updateSdnObject('zones', zone.zone, params), `修改 Zone ${zone.zone}`)
         }
       }}
@@ -186,6 +207,18 @@ export function ZoneDialog({
         </FormField>
       </FormSection>
 
+      {vrf && (
+        <FormSection title="高级" collapsible defaultOpen={!!form['dedicated-vrf'] || routes.length > 0}>
+          <SwitchField
+            label="专用 VRF"
+            description={`Zone 使用自己的路由表 vrf_${text('zone') || '<ID>'}，和主机及其他 Zone 隔离（可用重叠子网）。DHCP、SNAT 和静态路由都在这个 VRF 里。`}
+            checked={!!form['dedicated-vrf']}
+            onCheckedChange={(v) => set('dedicated-vrf', v)}
+          />
+          <StaticRoutes routes={routes} onChange={setRoutes} enabled={!!form['dedicated-vrf']} errors={touched ? errors : {}} />
+        </FormSection>
+      )}
+
       {type === 'evpn' && (
         <FormSection title="高级" collapsible defaultOpen={!!form['secondary-controllers']}>
           <FormField label="附加控制器" name="secondary-controllers" hint="逗号分隔的控制器 ID">
@@ -197,3 +230,94 @@ export function ZoneDialog({
   )
 }
 
+
+/**
+ * Static routes of a simple zone (official "Static Routes" tab): installed
+ * by FRR in the dedicated VRF, so they need it. Routes that exist while the
+ * VRF is switched off stay listed and removable, so both can be removed in
+ * one edit.
+ */
+function StaticRoutes({
+  routes,
+  onChange,
+  enabled,
+  errors,
+}: {
+  routes: RouteForm[]
+  onChange: (r: RouteForm[]) => void
+  enabled: boolean
+  errors: Record<string, string>
+}) {
+  const setRoute = (i: number, patch: Partial<RouteForm>) => onChange(routes.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+  return (
+    <div className="grid gap-2" data-testid="sdn-zone-routes" role="group" aria-label="静态路由">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <span className="text-sm font-medium">静态路由</span>
+        <span className="text-xs text-muted-foreground">{enabled ? '由 FRR 装进 Zone 的 VRF；改动需要 Zone 所有节点的 Sys.Modify' : '需要先开启专用 VRF'}</span>
+      </div>
+      {routes.map((r, i) => (
+        <div key={i} className="grid gap-2 rounded-xl p-3 ring-1 ring-border/60 ring-inset">
+          <div className="flex items-center gap-2">
+            <Input
+              aria-label={`路由 ${i + 1} 目标前缀`}
+              value={r.prefix}
+              onChange={(e) => setRoute(i, { prefix: e.target.value })}
+              placeholder="目标前缀，如 0.0.0.0/0"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={!enabled}
+              className="min-w-0 flex-1 font-mono"
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`删除路由 ${i + 1}`}
+              onClick={() => onChange(routes.filter((_, j) => j !== i))}
+              className="shrink-0 text-muted-foreground hover:text-destructive"
+            >
+              <Trash2 />
+            </Button>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <Input
+              aria-label={`路由 ${i + 1} 网关`}
+              value={r.via}
+              onChange={(e) => setRoute(i, { via: e.target.value })}
+              placeholder="网关 IP"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={!enabled}
+              className="font-mono"
+            />
+            <Input
+              aria-label={`路由 ${i + 1} 出接口`}
+              value={r.iface}
+              onChange={(e) => setRoute(i, { iface: e.target.value })}
+              placeholder="出接口（可选）"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={15}
+              disabled={!enabled}
+              className="font-mono"
+            />
+            <Input
+              aria-label={`路由 ${i + 1} 管理距离`}
+              value={r.distance}
+              onChange={(e) => setRoute(i, { distance: e.target.value })}
+              placeholder="距离 1–255"
+              inputMode="numeric"
+              disabled={!enabled}
+            />
+          </div>
+          {errors[`route-${i}`] && <p className="text-xs text-destructive">{errors[`route-${i}`]}</p>}
+        </div>
+      ))}
+      {errors.route && <p className="text-xs text-destructive">{errors.route}</p>}
+      <Button type="button" variant="outline" className="w-fit" disabled={!enabled} onClick={() => onChange([...routes, { ...EMPTY_ROUTE }])}>
+        <Plus />
+        添加路由
+      </Button>
+    </div>
+  )
+}

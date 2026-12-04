@@ -26,7 +26,7 @@ import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
 
-import { splitList, vnetTagLabel, zoneTypeLabel } from './model'
+import { parseStaticRoutes, splitList, vnetTagLabel, zoneTypeLabel } from './model'
 import { sdnHref } from './nav'
 import { effective } from './pending'
 import { Chip, DeleteDialog, Fact, FactGrid, Mono, ObjectRow, PendingChanges, PendingChip, SdnCard, useDialog, useSdnCanEdit } from './ui'
@@ -87,6 +87,7 @@ export function ZoneDetail({ zone: id }: { zone: string }) {
   }
 
   const nodes = splitList(zone.nodes)
+  const routes = parseStaticRoutes(zone.route)
   return (
     <div className="grid gap-(--section-gap)" data-testid="sdn-zone-detail">
       <BackLink to={sdnHref('zones')} label="Zone" />
@@ -145,6 +146,18 @@ export function ZoneDetail({ zone: id }: { zone: string }) {
           {zone['exitnodes-primary'] && <Fact label="首选出口">{zone['exitnodes-primary']}</Fact>}
           {zone['rt-import'] && <Fact label="导入 RT">{zone['rt-import']}</Fact>}
           {zone.type === 'simple' && <Fact label="自动 DHCP">{zone.dhcp ? 'dnsmasq' : '关闭'}</Fact>}
+          {zone.type === 'simple' && !!zone['dedicated-vrf'] && (
+            <Fact label="专用 VRF">{`vrf_${zone.zone}${zone['ct-zone'] ? `（conntrack zone ${zone['ct-zone']}）` : ''}`}</Fact>
+          )}
+          {routes.length > 0 && (
+            <Fact label="静态路由">
+              <span className="grid gap-0.5">
+                {routes.map((r, i) => (
+                  <Mono key={i}>{[r.prefix, r.via && `via ${r.via}`, r.iface && `dev ${r.iface}`, r.distance && `距离 ${r.distance}`].filter(Boolean).join(' ')}</Mono>
+                ))}
+              </span>
+            </Fact>
+          )}
           {zone.dns && <Fact label="DNS">{zone.dns}</Fact>}
           {zone.reversedns && <Fact label="反向 DNS">{zone.reversedns}</Fact>}
           {zone.dnszone && <Fact label="DNS 域">{zone.dnszone}</Fact>}

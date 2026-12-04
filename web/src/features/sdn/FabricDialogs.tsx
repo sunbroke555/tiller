@@ -4,8 +4,9 @@
 // external WireGuard peers).
 
 import { useMemo, useState } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus, RotateCcw, Trash2, TriangleAlert } from 'lucide-react'
 
+import { usePveFeature } from '@/api/pve-features'
 import {
   createFabric,
   createFabricNode,
@@ -13,6 +14,7 @@ import {
   updateFabricNode,
   useNodeInterfaces,
   usePrefixLists,
+  useSdnZones,
   type FabricProtocol,
   type SdnFabric,
   type SdnFabricNode,
@@ -30,15 +32,20 @@ import {
   fabricCreateParams,
   fabricForm,
   fabricHasIpv6,
+  fabricIfaceChoices,
   fabricNodeCreateParams,
   fabricNodeForm,
   fabricNodeUpdateParams,
+  fabricSupportsZone,
   fabricUpdateParams,
+  newWireguardInterface,
   nodeInterfaces,
   protocolLabel,
   str,
   validateFabric,
   validateFabricNode,
+  vrfZoneIds,
+  wireguardUsage,
   type FabricForm,
   type FabricInterfaceForm,
   type FabricNodeForm,
@@ -83,6 +90,10 @@ export function FabricDialog({
   const val = (k: string) => str(form.values[k])
   const set = (k: string, v: string) => setForm((f) => ({ ...f, values: { ...f.values, [k]: v } }))
   const sources = REDISTRIBUTE_SOURCES[protocol]
+  // OSPF / BGP fabrics can live in the VRF of a simple zone (PVE 9.2.34+), chosen on create.
+  const zoneFeature = usePveFeature('sdnZoneVrf') === 'supported' && fabricSupportsZone(protocol)
+  const zones = useSdnZones()
+  const zoneIds = useMemo(() => vrfZoneIds((zones.data ?? []).map(effective)), [zones.data])
 
   return (
     <FormDialog
@@ -105,6 +116,25 @@ export function FabricDialog({
       <FormField label="名称" name="id" required={create} error={err('id')} hint={create ? '2–8 个字符：字母、数字和 -' : undefined}>
         <FieldInput value={form.id} onChange={(e) => setForm((f) => ({ ...f, id: e.target.value }))} disabled={!create} autoComplete="off" placeholder="例如 fab1" />
       </FormField>
+      {(zoneFeature || (!create && form.zone)) && (
+        <FormField
+          label="VRF Zone"
+          name="zone"
+          hint={create ? '留空 = 默认 VRF；可选开启了专用 VRF 的 Simple Zone。EVPN / VXLAN 的底层 Fabric 必须在默认 VRF。' : '创建后不能修改'}
+        >
+          {create ? (
+            <SelectField
+              value={form.zone || undefined}
+              onValueChange={(v) => setForm((f) => ({ ...f, zone: v ?? '' }))}
+              emptyOption="默认 VRF"
+              loading={zones.isPending}
+              options={zoneIds.map((z) => ({ value: z, label: z, description: `vrf_${z}` }))}
+            />
+          ) : (
+            <FieldInput value={form.zone || '默认 VRF'} disabled />
+          )}
+        </FormField>
+      )}
       <FormRow>
         <FormField label="IPv4 前缀" name="ip_prefix" error={err('ip_prefix')} hint="节点路由器 IP 所在网段">
           <FieldInput value={val('ip_prefix')} onChange={(e) => set('ip_prefix', e.target.value)} placeholder="10.10.0.0/24" autoComplete="off" />
@@ -192,7 +222,7 @@ export function FabricDialog({
 
 // -------------------------------------------------------------------- node
 
-const EMPTY_IFACE: FabricInterfaceForm = { name: '', ip: '', ip6: '', hello_multiplier: '', listen_port: '', extra: {} }
+const EMPTY_IFACE: FabricInterfaceForm = { name: '', ip: '', ip6: '', hello_multiplier: '', listen_port: '', mtu: '', extra: {} }
 
 export function FabricNodeDialog({
   open,
@@ -201,6 +231,7 @@ export function FabricNodeDialog({
   node,
   members,
   siblings,
+  allNodes,
 }: {
   open: boolean
   onOpenChange: (o: boolean) => void
@@ -211,12 +242,22 @@ export function FabricNodeDialog({
   members: readonly string[]
   /** All (effective) nodes of the fabric, for WireGuard peers. */
   siblings: readonly SdnFabricNode[]
+  /** All (effective) nodes of every fabric: WireGuard interfaces and ports of the node. */
+  allNodes?: readonly SdnFabricNode[]
 }) {
   const protocol = fabric.protocol
   const create = !node
   const [form, setForm] = useState<FabricNodeForm>(() => fabricNodeForm(node))
   const [touched, setTouched] = useState(false)
-  const errors = validateFabricNode(protocol, form, create)
+  const newFeatures = usePveFeature('sdnZoneVrf') === 'supported'
+  const inZone = !!fabric.zone
+  // WireGuard interfaces of this node (other WireGuard fabrics): names and ports in use.
+  const wgUsage = useMemo(() => wireguardUsage(allNodes ?? [], form.node_id, fabric.id), [allNodes, form.node_id, fabric.id])
+  const configuredNames = useMemo(() => nodeInterfaces(node).map((s) => tryParsePropertyString(s).name ?? ''), [node])
+  const wireguardInZone = useMemo(() => (inZone ? new Set(wgUsage.names) : undefined), [inZone, wgUsage.names])
+  const errors = validateFabricNode(protocol, form, create, wireguardInZone ? { wireguardInZone } : {})
+  const updateParams = create ? null : fabricNodeUpdateParams(node, form)
+  const unchanged = !create && updateParams === null
   const err = (k: string) => (touched ? errors[k] : undefined)
   const set = <K extends keyof FabricNodeForm>(k: K, v: FabricNodeForm[K]) => setForm((f) => ({ ...f, [k]: v }))
   const external = protocol === 'wireguard' && form.role === 'external'
@@ -251,11 +292,25 @@ export function FabricNodeDialog({
   const setPeersOf = (iface: string, values: string[]) =>
     setForm((f) => ({ ...f, peers: [...f.peers.filter((p) => tryParsePropertyString(p).iface !== iface), ...values.map((v) => `iface=${iface},${v}`)] }))
 
+  const choices = useMemo(
+    () =>
+      fabricIfaceChoices(ifaces.data ?? [], protocol === 'wireguard' ? [] : wgUsage.names, {
+        inZone,
+        configured: configuredNames,
+      }),
+    [ifaces.data, protocol, wgUsage.names, inZone, configuredNames],
+  )
+  const wireguardNames = new Set(choices.filter((c) => c.wireguard).map((c) => c.value))
   const ifaceOptions = (current: string) => {
-    const names = (ifaces.data ?? []).map((i) => ({ value: i.iface, label: i.iface, description: [i.type, i.cidr].filter(Boolean).join(' · ') }))
+    const names = choices.map(({ value, label, description }) => ({ value, label, description }))
     if (current && !names.some((n) => n.value === current)) names.unshift({ value: current, label: current, description: '' })
     return names
   }
+  const addInterface = () =>
+    set('interfaces', [
+      ...form.interfaces,
+      protocol === 'wireguard' ? newWireguardInterface(form.interfaces, wgUsage.names, wgUsage.ports, newFeatures) : { ...EMPTY_IFACE, extra: {} },
+    ])
 
   return (
     <FormDialog
@@ -264,14 +319,30 @@ export function FabricNodeDialog({
       size="lg"
       title={create ? `给 ${fabric.id} 添加节点` : `编辑 ${fabric.id} 上的 ${node.node_id}`}
       submitLabel={create ? '添加' : '保存'}
+      submitDisabled={unchanged}
+      dirty={create ? undefined : !unchanged}
+      footerExtra={
+        !create && (
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={unchanged}
+            onClick={() => {
+              // Back to the stored node, interfaces and peers included.
+              setForm(fabricNodeForm(node))
+              setTouched(false)
+            }}
+          >
+            <RotateCcw />
+            重置
+          </Button>
+        )
+      }
       onSubmit={async () => {
         setTouched(true)
         if (Object.keys(errors).length) throw new Error('请检查标红的字段')
         if (create) await sdnWrite(createFabricNode(fabric.id, fabricNodeCreateParams(protocol, form)), `给 ${fabric.id} 添加节点 ${form.node_id}`)
-        else {
-          const params = fabricNodeUpdateParams(node, form)
-          if (params) await sdnWrite(updateFabricNode(fabric.id, node.node_id, params), `修改 ${fabric.id} 上的 ${node.node_id}`)
-        }
+        else if (updateParams) await sdnWrite(updateFabricNode(fabric.id, node.node_id, updateParams), `修改 ${fabric.id} 上的 ${node.node_id}`)
       }}
     >
       {protocol === 'wireguard' && create && (
@@ -379,9 +450,26 @@ export function FabricNodeDialog({
                           onChange={(e) => setIface(i, { listen_port: e.target.value })}
                           inputMode="numeric"
                           placeholder="监听端口"
+                          aria-invalid={!!errors[`iface-${i}`] && /端口/.test(errors[`iface-${i}`] ?? '')}
+                        />
+                      )}
+                      {protocol === 'wireguard' && newFeatures && (
+                        <Input
+                          aria-label={`接口 ${i + 1} MTU`}
+                          value={iface.mtu}
+                          onChange={(e) => setIface(i, { mtu: e.target.value })}
+                          inputMode="numeric"
+                          placeholder="MTU（留空 = 1500）"
+                          aria-invalid={!!errors[`iface-${i}`] && /MTU/.test(errors[`iface-${i}`] ?? '')}
                         />
                       )}
                     </div>
+                  )}
+                  {inZone && wireguardNames.has(iface.name.trim()) && (
+                    <p className="flex items-start gap-1.5 text-xs text-warning-strong">
+                      <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+                      WireGuard 接口不能用于 Zone 里的 Fabric（路由在默认路由表里），请移除。
+                    </p>
                   )}
                   {protocol === 'wireguard' && iface.name.trim() && (
                     <div className="grid gap-1.5">
@@ -393,10 +481,12 @@ export function FabricNodeDialog({
                       )}
                     </div>
                   )}
-                  {err(`iface-${i}`) && <p className="text-xs text-destructive">{err(`iface-${i}`)}</p>}
+                  {(err(`iface-${i}`) ?? (protocol === 'wireguard' ? errors[`iface-${i}`] : undefined)) && (
+                    <p className="text-xs text-destructive">{err(`iface-${i}`) ?? errors[`iface-${i}`]}</p>
+                  )}
                 </div>
               ))}
-              <Button type="button" variant="outline" className="w-fit" onClick={() => set('interfaces', [...form.interfaces, { ...EMPTY_IFACE, extra: {} }])}>
+              <Button type="button" variant="outline" className="w-fit" onClick={addInterface}>
                 <Plus />
                 添加接口
               </Button>

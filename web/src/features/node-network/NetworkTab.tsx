@@ -301,6 +301,8 @@ function detailParts(i: NetworkIface): string[] {
   if (i.ovs_tag) parts.push(`标签 ${i.ovs_tag}`)
   if (i.bridge_vids) parts.push(`VID ${i.bridge_vids}`)
   if (i.mtu) parts.push(`MTU ${i.mtu}`)
+  if (i.vrf) parts.push(`VRF ${i.vrf}`)
+  if (i['ip-forward'] !== undefined && i['ip-forward'] !== null) parts.push(isOn(i['ip-forward']) ? 'IPv4 转发开' : 'IPv4 转发关')
   return parts.filter(Boolean)
 }
 

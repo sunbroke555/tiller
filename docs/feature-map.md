@@ -423,12 +423,14 @@
   - 用户操作：类型 Simple、VLAN、QinQ、VXLAN、EVPN（Faucet 未在 UI）：ID、网桥、MTU、节点、IPAM、DNS/反向 DNS/DNS zone、自动 DHCP、类型专属字段（tag、vlan-protocol、peers、controller、vrf-vxlan、exitnodes、advertise-subnets、mac、rt-import、fabric…）；pending 差异显示。
   - API：`GET /cluster/sdn/zones`；`POST /cluster/sdn/zones`；`GET /cluster/sdn/zones/{zone}`；`PUT /cluster/sdn/zones/{zone}`；`DELETE /cluster/sdn/zones/{zone}`
   - 要点：列表参数 pending=1、running=1。所有 SDN 写接口可带 lock-token（使用全局锁时）。
+  - PVE 9.2.34+（`sdnZoneVrf`）：simple Zone 的 `dedicated-vrf`（布尔，关闭=delete）、只读 `ct-zone`、`route`（数组，`prefix=<CIDR含/0>[,via=<ip>][,iface=<if>][,distance=1-255]`，via/iface 至少一个，链路本地 IPv6 网关需 iface；需要专用 VRF，Sys.Modify on Zone 节点）。同一次 PUT 里 `delete=dedicated-vrf,route` 可同时关闭 VRF 和清空路由。conntrack / proxmox-firewall 警告出现在应用任务日志里。
 - **VNets 与 Subnets** · `sdn/sdn-vnets` · P3
   - 用户操作：VNet：ID、别名、Zone、tag、VLAN aware、端口隔离；Subnet：CIDR、网关、SNAT、DNS 前缀、DHCP 范围、DHCP DNS 服务器。
   - API：`GET /cluster/sdn/vnets`；`POST /cluster/sdn/vnets`；`GET /cluster/sdn/vnets/{vnet}`；`PUT /cluster/sdn/vnets/{vnet}`；`DELETE /cluster/sdn/vnets/{vnet}`；`GET /cluster/sdn/vnets/{vnet}/subnets`；`POST /cluster/sdn/vnets/{vnet}/subnets`；`GET /cluster/sdn/vnets/{vnet}/subnets/{subnet}`；`PUT /cluster/sdn/vnets/{vnet}/subnets/{subnet}`；`DELETE /cluster/sdn/vnets/{vnet}/subnets/{subnet}`
-  - 要点：subnet id 形如 `<zone>-10.0.0.0-24`；dhcp-range=`start-address=..,end-address=..`（数组）。VNet 权限：VnetACLAdd 写 /sdn/zones/<zone>/<vnet>。
+  - 要点：subnet id 形如 `<zone>-10.0.0.0-24`；dhcp-range=`start-address=..,end-address=..`（数组）。 1.6.11 起 DHCP 范围存规范形式并在保存时校验（无空部分、无前导零、在子网内、不重叠），比较时按规范地址。`dhcp-dns-server` 须与子网同族。VNet `alias` 模式（1.6.9）：Unicode 字母数字、空格和 `()*+,-./:;<=>?@[]^_`，不能含反斜杠和其他空白。VNet 权限：VnetACLAdd 写 /sdn/zones/<zone>/<vnet>。
 - **Options：Controllers / IPAM / DNS** · `sdn/sdn-options` · P3
   - 用户操作：Controller（EVPN、BGP、ISIS；ASN、peers、loopback、ebgp、route-map in/out、fabric）；IPAM（pve、NetBox、phpIPAM）；DNS（PowerDNS）。
+  - 要点：IPAM `token` / DNS `key` 只返回给 SDN.Allocate 用户（1.6.11）；编辑窗口从不载入，留空=不变（不发送）。
   - API：`GET /cluster/sdn/controllers`；`POST /cluster/sdn/controllers`；`GET /cluster/sdn/controllers/{controller}`；`PUT /cluster/sdn/controllers/{controller}`；`DELETE /cluster/sdn/controllers/{controller}`；`GET /cluster/sdn/ipams`；`POST /cluster/sdn/ipams`；`GET /cluster/sdn/ipams/{ipam}`；`PUT /cluster/sdn/ipams/{ipam}`；`DELETE /cluster/sdn/ipams/{ipam}`；`GET /cluster/sdn/dns`；`POST /cluster/sdn/dns`；`GET /cluster/sdn/dns/{dns}`；`PUT /cluster/sdn/dns/{dns}`；`DELETE /cluster/sdn/dns/{dns}`
 - **IPAM 视图** · `sdn/sdn-ipam-view` · P3
   - 用户操作：PVE IPAM 中各 Zone/VNet/Subnet 已分配 IP 与 MAC、对应客户机；手动添加/编辑/删除映射（DHCP 静态租约）。
@@ -449,6 +451,7 @@
   - 用户操作：Fabric（OpenFabric、OSPF、WireGuard、BGP）：IPv4/IPv6 前缀、hello/csnp 间隔、area、keepalive、redistribute、route filter；节点加入 fabric：路由器 IP、接口（及其 IP/参数）、WireGuard 公钥/endpoint/peers/allowed IPs、角色。
   - API：`GET /cluster/sdn/fabrics`；`GET /cluster/sdn/fabrics/all`；`GET /cluster/sdn/fabrics/fabric`；`POST /cluster/sdn/fabrics/fabric`；`GET /cluster/sdn/fabrics/fabric/{id}`；`PUT /cluster/sdn/fabrics/fabric/{id}`；`DELETE /cluster/sdn/fabrics/fabric/{id}`；`GET /cluster/sdn/fabrics/node`；`GET /cluster/sdn/fabrics/node/{fabric_id}`；`POST /cluster/sdn/fabrics/node/{fabric_id}`；`GET /cluster/sdn/fabrics/node/{fabric_id}/{node_id}`；`PUT /cluster/sdn/fabrics/node/{fabric_id}/{node_id}`；`DELETE /cluster/sdn/fabrics/node/{fabric_id}/{node_id}`；`GET /nodes/{node}/network`
   - 要点：all?pending=1 一次拿 fabric+node 树。protocol=openfabric|ospf|wireguard|bgp。
+  - PVE 9.2.34+（`sdnZoneVrf`）：OSPF/BGP fabric 的 `zone`（开启专用 VRF 的 simple Zone，只能在创建时设）；这类 fabric 的节点不能用 WireGuard 接口（`link-type=wireguard` 或 WireGuard fabric 的接口；已有的列出并警告）。WireGuard 接口 `mtu`（1280–65535，新接口预填 1420）、`listen_port` 必填（新接口从 51820 起跳过本节点已用端口）。all?pending=1 每项带 `digest`，PUT fabric/node 回传。节点比较按属性串内容（键序、条目顺序无关），未改动不提交；“重置”恢复接口。`GET /nodes/{node}/sdn/fabrics/{fabric}/{routes,neighbors,interfaces}` 有刷新按钮；WireGuard 邻居字段 name/interface/public-key/allowed-ips/latest-handshake/bytes-rx/bytes-tx/persistent-keepalive，未上报显示 `-`，接口含 public-key/listen-port。
 - **Route Maps** · `sdn-fabrics/sdn-route-maps` · P3
   - 用户操作：Route map 条目：ID、顺序、动作 permit/deny、match、set、call、exit-action。
   - API：`GET /cluster/sdn/route-maps`；`GET /cluster/sdn/route-maps/entries`；`POST /cluster/sdn/route-maps/entries`；`GET /cluster/sdn/route-maps/entries/{route-map-id}`；`GET /cluster/sdn/route-maps/entries/{route-map-id}/entry/{order}`；`PUT /cluster/sdn/route-maps/entries/{route-map-id}/entry/{order}`；`DELETE /cluster/sdn/route-maps/entries/{route-map-id}/entry/{order}`
@@ -608,6 +611,7 @@
   - 用户操作：Linux Bridge（端口、VLAN aware、VID 范围）、Linux Bond（成员、模式、hash 策略、primary）、Linux VLAN（raw device、vlan-id）、OVS Bridge/Bond/IntPort、编辑物理网卡 IP/MTU/注释；IPv4/IPv6 CIDR 与网关、自启。
   - API：`POST /nodes/{node}/network`；`PUT /nodes/{node}/network/{iface}`
   - 要点：PUT 需带 type；清空字段用 delete。所有修改先写入 interfaces.new，不立即生效。
+  - PVE 9.2.34+（`networkVrf`）：`vrf`（接口级，模式 `[a-zA-Z0-9_][a-zA-Z0-9_.-]*`，≤15；网桥端口/Bond 成员/OVSPort/OVSBond 不可设）与 `ip-forward`（0/1，删除=默认；网桥端口和 OVSPort/OVSBond 不可设）。`GET /nodes/{node}/network/{iface}` 的 `vrf-readonly`=Fabric 接口，只能清除已有 VRF。默认网关重复检查只比较同一 VRF。VRF 选择器读 `GET /cluster/sdn/zones?running=1&type=simple` 里 `dedicated-vrf` 的 Zone（`vrf_<zone>`），新选 VRF 时建议开启转发。libpve-common 9.2.15：选项值不能含 \r/\n；`comments`/`ovs_options` 不能含 `<%`、`${`；`ovs_options` ≤1024 且只用于 OVS 接口。
 - **删除接口** · `node-network/net-delete` · P2
   - 用户操作：删除接口（写入待应用配置）。
   - API：`DELETE /nodes/{node}/network/{iface}`

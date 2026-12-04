@@ -71,12 +71,12 @@ export function SubnetDialog({
         <FormField label="DNS 域前缀" name="dnszoneprefix" hint="例如 adm → <主机名>.adm.<DNS 域>">
           <FieldInput value={form.dnszoneprefix} onChange={(e) => set('dnszoneprefix', e.target.value)} autoComplete="off" />
         </FormField>
-        <FormField label="DHCP DNS 服务器" name="dhcp-dns-server" error={err('dhcp-dns-server')}>
+        <FormField label="DHCP DNS 服务器" name="dhcp-dns-server" error={err('dhcp-dns-server')} hint="通过 DHCP 下发给客户机；留空 = 网关地址">
           <FieldInput value={form['dhcp-dns-server']} onChange={(e) => set('dhcp-dns-server', e.target.value)} placeholder="可选" autoComplete="off" />
         </FormField>
       </FormRow>
 
-      <FormSection title="DHCP 范围" description="Zone 开启自动 DHCP 后，dnsmasq 从这些范围里分配地址。">
+      <FormSection title="DHCP 范围" description="Zone 开启自动 DHCP 后，dnsmasq 从这些范围里分配地址。范围要在子网里、互不重叠，IPv4 不能带前导零。">
         <div className="grid gap-2" data-testid="sdn-dhcp-ranges">
           {form.ranges.map((r, i) => (
             <div key={i} className="grid gap-1">
