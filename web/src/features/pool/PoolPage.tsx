@@ -1,8 +1,8 @@
 import { useMemo, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
-import { Box, ChevronRight, Cpu, Database, MemoryStick, Monitor } from 'lucide-react'
+import { Box, ChevronRight, Cpu, Database, MemoryStick, Monitor, Network } from 'lucide-react'
 
-import { usePool, type PoolMember } from '@/api/shell'
+import { usePool, type PoolMember, type PoolNetworkMember } from '@/api/shell'
 import type { GuestResource, StorageResource } from '@/api/types'
 import { EmptyState } from '@/components/EmptyState'
 import { GlassCard } from '@/components/GlassCard'
@@ -12,6 +12,7 @@ import { ResourceIcon } from '@/components/ResourceIcon'
 import { StatusDot } from '@/components/StatusDot'
 import { Skeleton } from '@/components/ui/skeleton'
 import { UsageBar } from '@/components/UsageBar'
+import { describeVnetScope, parseVnetMember } from '@/features/access-control/logic'
 import { PoolManageActions, PoolPermissions } from '@/features/access-control/PoolManage'
 import { useUidColumn } from '@/features/overview/columns'
 import { GuestList } from '@/features/overview/GuestList'
@@ -27,7 +28,7 @@ export default function PoolPage() {
   const pool = usePool(poolid)
   const [showUid] = useUidColumn()
 
-  const { guests, storages, stats } = useMemo(() => {
+  const { guests, storages, networks, stats } = useMemo(() => {
     const members: PoolMember[] = pool.data?.members ?? []
     const guests = members.filter((m): m is GuestResource => m.type === 'qemu' || m.type === 'lxc').sort(byVmid)
     const storages = members.filter((m): m is StorageResource => m.type === 'storage').sort((a, b) => a.storage.localeCompare(b.storage))
@@ -36,6 +37,8 @@ export default function PoolPage() {
     return {
       guests,
       storages,
+      // SDN VNets (pve-manager 9.2.34).
+      networks: members.filter((m): m is PoolNetworkMember => m.type === 'network').sort((a, b) => a.network.localeCompare(b.network)),
       stats: {
         running: running.length,
         total: live.length,
@@ -137,6 +140,32 @@ export default function PoolPage() {
                     </Link>
                   </li>
                 ))}
+              </ul>
+            </GlassCard>
+          </section>
+        )}
+
+        {networks.length > 0 && (
+          <section aria-labelledby="pool-network">
+            <SectionHeader title={<span id="pool-network">网络</span>}>
+              <span className="text-xs text-muted-foreground tabular">{networks.length} 个</span>
+            </SectionHeader>
+            <GlassCard flush className="overflow-hidden">
+              <ul className="divide-y divide-border/70">
+                {networks.map((n) => {
+                  const info = parseVnetMember(n.network)
+                  return (
+                    <li key={n.id} data-network={n.network} className="flex min-h-14 items-center gap-3 px-(--card-p) py-(--row-py)">
+                      <Network className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium">{info?.vnet ?? n.text ?? n.network}</div>
+                        <div className="truncate text-xs text-muted-foreground">
+                          {info ? `VNet · 区域 ${info.zone} · ${describeVnetScope(info)}` : n.network}
+                        </div>
+                      </div>
+                    </li>
+                  )
+                })}
               </ul>
             </GlassCard>
           </section>

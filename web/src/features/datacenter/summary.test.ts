@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ClusterResource, ClusterStatusEntry } from '@/api/types'
 
 import { isCounted, storageChoices, toggleChoice } from './countedStorages'
-import { clusterUsage, guestCounts, healthReport, subscriptionLevel, subscriptionSummary } from './summary'
+import { clusterIdOf, clusterUsage, guestCounts, healthReport, subscriptionLevel, subscriptionSummary } from './summary'
 
 const resources: ClusterResource[] = [
   { id: 'node/a', type: 'node', node: 'a', status: 'online', cpu: 0.5, maxcpu: 4, mem: 2, maxmem: 8 },
@@ -85,5 +85,11 @@ describe('datacenter summary', () => {
     expect(healthReport([{ ...cluster[0]!, quorate: 0 } as ClusterStatusEntry, cluster[1]!], null).health).toBe('critical')
     expect(healthReport(single, 'HEALTH_ERR').health).toBe('critical')
     expect(healthReport(single, 'HEALTH_WARN').health).toBe('warning')
+  })
+
+  it('finds the cluster ID on the cluster entry or a standalone node (pve-manager 9.2.33)', () => {
+    expect(clusterIdOf([{ type: 'cluster', id: 'cluster', name: 'c1', nodes: 1, quorate: 1, version: 3, 'cluster-id': 'c0ffee' }])).toBe('c0ffee')
+    expect(clusterIdOf([{ type: 'node', id: 'node/a', name: 'a', nodeid: 0, online: 1, local: 1, 'cluster-id': 'beef' }])).toBe('beef')
+    expect(clusterIdOf([{ type: 'node', id: 'node/a', name: 'a', nodeid: 0, online: 1 }])).toBeNull()
   })
 })

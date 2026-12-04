@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { Pause, Power, Zap } from 'lucide-react'
 
 import { startBackup, useBackupStorages, useVzdumpDefaults } from '@/api/guest-backup'
+import { usePveFeature } from '@/api/pve-features'
 import type { GuestType } from '@/api/types'
 import { FieldInput, FieldTextarea, FormDialog, FormField, FormRow, FormSection, SelectField, StorageSelect, SwitchField } from '@/components/form'
 import { runTask } from '@/components/tasks/tracker'
 
 import {
-  NOTES_TEMPLATE_VARS,
+  notesTemplateVars,
+  type NotesTemplateVar,
   describeRetention,
   notificationModeFromDefaults,
   parseRetention,
@@ -32,15 +34,18 @@ export interface BackupNowDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
-const VAR_LABEL: Record<(typeof NOTES_TEMPLATE_VARS)[number], string> = {
+const VAR_LABEL: Record<NotesTemplateVar, string> = {
   guestname: '客户机名称',
   vmid: 'VMID',
   node: '节点',
   cluster: '集群',
+  uid: '客户机唯一 ID',
 }
 
 /** "立即备份": one-off vzdump of this guest (POST /nodes/{node}/vzdump). */
 export function BackupNowDialog({ node, type, vmid, name, storage: initialStorage, open, onOpenChange }: BackupNowDialogProps) {
+  const noneSupport = usePveFeature('backupNotificationNone', node)
+  const uidSupport = usePveFeature('guestIdentity', node)
   const storages = useBackupStorages(open ? node : null)
   const [storage, setStorage] = useState<string | undefined>(initialStorage)
   const [mode, setMode] = useState<BackupMode>('snapshot')
@@ -183,7 +188,7 @@ export function BackupNowDialog({ node, type, vmid, name, storage: initialStorag
         hint={
           <span className="flex flex-wrap items-center gap-1.5">
             <span>插入变量：</span>
-            {NOTES_TEMPLATE_VARS.map((v) => (
+            {notesTemplateVars(uidSupport === 'supported').map((v) => (
               <button
                 key={v}
                 type="button"
@@ -220,6 +225,7 @@ export function BackupNowDialog({ node, type, vmid, name, storage: initialStorag
             options={[
               { value: 'notification-system', label: '使用全局通知设置' },
               { value: 'legacy-sendmail', label: '使用 sendmail（旧版）' },
+              ...(noneSupport === 'supported' || notification === 'none' ? [{ value: 'none' as const, label: '不发送通知', description: '只对这次备份生效' }] : []),
             ]}
           />
         </FormField>

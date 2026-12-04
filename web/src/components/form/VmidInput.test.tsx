@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { VmidInput } from './VmidInput'
+import { VmidInput, vmidErrorText } from './VmidInput'
 
 let releaseSuggestion: () => void = () => {}
 
@@ -52,4 +52,12 @@ it('fills the suggestion into an empty field', async () => {
   await waitFor(() => expect(fetch).toHaveBeenCalled())
   releaseSuggestion()
   await waitFor(() => expect(onChange).toHaveBeenCalledWith(102))
+})
+
+it('shows the reason /cluster/nextid gives (next-id enforce)', () => {
+  expect(vmidErrorText(100, 'guest ID 100 is already in use')).toBe('ID 100 已被使用')
+  expect(vmidErrorText(5, 'guest ID 50 is below the lower boundary 200 of the next-id range\n')).toContain('下限 200')
+  expect(vmidErrorText(9000, 'guest ID 9000 is not below the upper boundary 3000 of the next-id range')).toContain('上限 3000')
+  expect(vmidErrorText(300, 'guest ID 300 was used before')).toContain('以前用过')
+  expect(vmidErrorText(300, 'something new')).toBe('something new')
 })

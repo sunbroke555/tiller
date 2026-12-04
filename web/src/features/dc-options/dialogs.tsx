@@ -11,6 +11,7 @@ import { FieldInput, FieldTextarea, FormDialog, FormField, FormRow, NumberInput,
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { runTask } from '@/components/tasks/tracker'
 import { Button } from '@/components/ui/button'
+import { formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import {
@@ -19,8 +20,15 @@ import {
   CONSENT_MAX,
   CRS_METHODS,
   CRS_MODES,
-  NEXT_ID_MAX,
+  NEXT_ID_LOWER_MAX,
   NEXT_ID_MIN,
+  NEXT_ID_UPPER_MAX,
+  parseTokenPolicyForm,
+  tokenPolicyMaxSeconds,
+  tokenPolicyValue,
+  validateTokenPolicy,
+  type NextIdForm,
+  type TokenPolicyForm,
   bwlimitValue,
   crsCanAutoRebalance,
   crsValue,
@@ -341,32 +349,128 @@ function BandwidthInput({ value, onChange, placeholder, label }: { value: number
 
 // ------------------------------------------------------------ next-id
 
-export function NextIdDialog({ open, onOpenChange, options }: OptionDialogProps) {
+export function NextIdDialog({ open, onOpenChange, options, extended }: OptionDialogProps & { extended: boolean }) {
   const snap = useSnapshot(open, options)
   const [form, setForm] = useFormState(open, () => parseNextId(snap?.['next-id']))
-  const [attempted, setAttempted] = useFormState(open, () => false)
+  // Check the range while typing (pve-manager 9.2.39), not only on save.
   const errors = validateNextId(form)
+  const set = (patch: Partial<NextIdForm>) => setForm((f) => ({ ...f, ...patch }))
   return (
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="VMID 自动分配范围"
-      description="新建客户机时自动建议的 VMID 从这个范围里取。手动填写的 VMID 不受限制。"
+      title="客户机 ID 自动分配"
+      description={
+        extended
+          ? '新建客户机时自动建议的客户机 ID 从这个范围里取。开启“强制”后，范围外的 ID 也不能手动使用。'
+          : '新建客户机时自动建议的客户机 ID 从这个范围里取。手动填写的 ID 不受限制。'
+      }
       size="sm"
+      submitDisabled={hasErrors(errors)}
       onSubmit={async () => {
-        setAttempted(true)
         if (hasErrors(errors)) throw new ValidationError()
-        await saveOptions(snap, { 'next-id': nextIdValue(form) }, '修改 VMID 范围')
+        await saveOptions(snap, { 'next-id': nextIdValue(form) }, '修改客户机 ID 范围')
       }}
     >
       <FormRow>
-        <FormField label="下限" name="lower" hint="包含" error={attempted ? errors.lower : undefined}>
-          <NumberInput value={form.lower} onChange={(lower) => setForm((f) => ({ ...f, lower }))} min={NEXT_ID_MIN} max={NEXT_ID_MAX} placeholder="100" />
+        <FormField label="下限" name="lower" hint="包含" error={errors.lower}>
+          <NumberInput value={form.lower} onChange={(lower) => set({ lower })} min={NEXT_ID_MIN} max={NEXT_ID_LOWER_MAX} placeholder="100" />
         </FormField>
-        <FormField label="上限" name="upper" hint="不包含" error={attempted ? errors.upper : undefined}>
-          <NumberInput value={form.upper} onChange={(upper) => setForm((f) => ({ ...f, upper }))} min={NEXT_ID_MIN} max={NEXT_ID_MAX} placeholder="1000000" />
+        <FormField label="上限" name="upper" hint="不包含" error={errors.upper}>
+          <NumberInput value={form.upper} onChange={(upper) => set({ upper })} min={NEXT_ID_MIN + 1} max={NEXT_ID_UPPER_MAX} placeholder="1000000" />
         </FormField>
       </FormRow>
+      {(extended || form.unique || form.enforce) && (
+        <>
+          <SwitchField
+            label="不重复使用"
+            description="只建议从未用过的客户机 ID（已删除客户机的 ID 也会跳过）。"
+            checked={form.unique}
+            disabled={!extended}
+            onCheckedChange={(unique) => set({ unique })}
+          />
+          <SwitchField
+            label="强制"
+            description={form.unique ? '拒绝范围外的客户机 ID，以及以前用过的 ID。' : '拒绝范围外的客户机 ID。'}
+            checked={form.enforce}
+            disabled={!extended}
+            onCheckedChange={(enforce) => set({ enforce })}
+          />
+        </>
+      )}
+    </FormDialog>
+  )
+}
+
+// ------------------------------------------------------------ token policy
+
+export function TokenPolicyDialog({ open, onOpenChange, options }: OptionDialogProps) {
+  const snap = useSnapshot(open, options)
+  const [form, setForm] = useFormState<TokenPolicyForm>(open, () => parseTokenPolicyForm(snap?.['token-policy']))
+  const set = (patch: Partial<TokenPolicyForm>) => setForm((f) => ({ ...f, ...patch }))
+  const errors = validateTokenPolicy(form)
+  const hasMax = form.maxDays !== undefined
+  const maxSecs = tokenPolicyMaxSeconds(form)
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="API 令牌策略"
+      description="整个集群创建和修改 API 令牌时的规则。只检查新建和改动的设置，已有令牌保持不变。"
+      submitDisabled={hasErrors(errors)}
+      onSubmit={async () => {
+        if (hasErrors(errors)) throw new ValidationError()
+        await saveOptions(snap, { 'token-policy': tokenPolicyValue(form) }, '修改 API 令牌策略')
+      }}
+    >
+      <SwitchField
+        label="要求过期时间"
+        description={hasMax ? '设置了最长有效期时总是要求过期时间。' : '新令牌必须有过期时间，修改过期时间时也不能去掉。'}
+        checked={form.requireExpiry || hasMax}
+        disabled={hasMax}
+        onCheckedChange={(requireExpiry) => set({ requireExpiry })}
+      />
+      <FormField
+        label="最长有效期"
+        name="max-lifetime"
+        error={errors.maxDays}
+        hint={maxSecs !== undefined && !errors.maxDays ? `从设置过期时间时算起：${formatDuration(maxSecs, 3)}` : '留空不限制'}
+      >
+        <NumberInput
+          value={form.maxDays}
+          onChange={(maxDays) => set({ maxDays, defaultToMax: maxDays === undefined ? false : form.defaultToMax })}
+          min={0.01}
+          decimal
+          unit="天"
+          placeholder="不限制"
+        />
+      </FormField>
+      <SwitchField
+        label="默认最长有效期"
+        description="没有过期时间的新令牌（例如其他工具创建的）获得最长有效期，而不是被拒绝。需要设置最长有效期。"
+        checked={form.defaultToMax && hasMax}
+        disabled={!hasMax}
+        onCheckedChange={(defaultToMax) => set({ defaultToMax })}
+      />
+      <SwitchField
+        label="不允许延长过期时间"
+        description="已有令牌的过期时间只能提前，不能推后或去掉。令牌仍可删除后重建。"
+        checked={form.disallowExtension}
+        onCheckedChange={(disallowExtension) => set({ disallowExtension, allowExtensionOnRegenerate: disallowExtension && form.allowExtensionOnRegenerate })}
+      />
+      <SwitchField
+        label="重新生成密钥时可延长"
+        description="同时重新生成密钥时允许推后过期时间（仍受最长有效期限制）。"
+        checked={form.allowExtensionOnRegenerate && form.disallowExtension}
+        disabled={!form.disallowExtension}
+        onCheckedChange={(allowExtensionOnRegenerate) => set({ allowExtensionOnRegenerate })}
+      />
+      <SwitchField
+        label="要求权限分离"
+        description="不允许拥有用户全部权限的令牌。"
+        checked={form.requirePrivsep}
+        onCheckedChange={(requirePrivsep) => set({ requirePrivsep })}
+      />
     </FormDialog>
   )
 }

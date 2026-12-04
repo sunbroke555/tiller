@@ -11,7 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Chip, InfoList } from '@/features/guest-backup/ui'
 import { formatDateTime } from '@/lib/format'
 
-import { expireLabel, fullName, splitUserid, userGroups } from './model'
+import { expireLabel, fullName, rootPamBlocked, splitUserid, userGroups } from './model'
 import { groupPath, usersPath } from './paths'
 import { TfaAddDialog } from './TfaDialogs'
 import { TfaUserCard } from './TfaUserCard'
@@ -25,7 +25,7 @@ export function UserDetail() {
   const userid = useParams().userid ?? ''
   const users = useUsers()
   const tfa = useAllTfa()
-  const { self, userModify } = useAccess()
+  const { self, userModify, rootPamOnly } = useAccess()
   const actions = useUserActions({ afterDelete: usersPath() })
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
@@ -164,7 +164,7 @@ export function UserDetail() {
       <TfaUserCard
         user={lockInfo}
         canManage={userModify || userid === self}
-        canUnlock={userModify}
+        canUnlock={userModify && !rootPamBlocked(userid, self, rootPamOnly)}
         onAdd={() => setAdding(true)}
         onUnlock={() => actions.unlock(userid)}
         onChanged={refreshTfa}

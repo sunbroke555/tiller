@@ -2,7 +2,7 @@
 // details (metadata, LVs), stop (cmd-safety) and destroy (cleanup).
 
 import { useEffect, useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ArrowDownToLine, ArrowUpFromLine, Play, RotateCw, Square } from 'lucide-react'
 
 import {
@@ -59,12 +59,24 @@ const EMPTY_FORM: OsdCreateForm = { dev: '', dbDev: '', dbSize: null, walDev: ''
 
 // ------------------------------------------------------------------ create
 
+/** Seconds after a created OSD's task when the tree is read again (pve-manager 9.2.40). */
+export const OSD_RELOAD_DELAYS_MS = [5_000, 15_000] as const
+
+/**
+ * A new OSD joins the CRUSH map only once its service runs, seconds after the
+ * task ends: read the OSD tree again 5 s and 15 s later so it shows up.
+ */
+export function reloadOsdTreeLater(queryClient: Pick<QueryClient, 'invalidateQueries'>, delays: readonly number[] = OSD_RELOAD_DELAYS_MS) {
+  for (const ms of delays) setTimeout(() => void queryClient.invalidateQueries({ queryKey: cephKeys.osd() }), ms)
+}
+
 export function CreateOsdDialog({ apiNode, defaultNode, open, onOpenChange }: DialogProps & { apiNode: string; defaultNode?: string | undefined }) {
   const [node, setNode] = useState<string | undefined>(defaultNode)
   const [form, setForm] = useState<OsdCreateForm>(EMPTY_FORM)
   const unused = useOsdDisks(node, 'unused', open)
   const journal = useOsdDisks(node, 'journal_disks', open)
   const crush = useCephCrush(open ? apiNode : null)
+  const queryClient = useQueryClient()
 
   useEffect(() => {
     if (open) {
@@ -90,7 +102,12 @@ export function CreateOsdDialog({ apiNode, defaultNode, open, onOpenChange }: Di
       size="lg"
       submitLabel="创建"
       submitDisabled={!node || !!error}
-      onSubmit={() => runTask(createOsd(node!, osdCreateParams(form)), { title: `在 ${node} 上创建 OSD（${form.dev}）`, node: node!, invalidate: [cephKeys.all()] })}
+      onSubmit={async () => {
+        const handle = await runTask(createOsd(node!, osdCreateParams(form)), { title: `在 ${node} 上创建 OSD（${form.dev}）`, node: node!, invalidate: [cephKeys.all()] })
+        void handle.done.then((o) => {
+          if (o.state !== 'error') reloadOsdTreeLater(queryClient)
+        })
+      }}
     >
       <FormRow>
         <FormField label="节点" required>

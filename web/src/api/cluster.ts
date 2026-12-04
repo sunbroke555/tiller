@@ -63,6 +63,8 @@ export interface ClusterJoinData {
   nodelist: CorosyncNode[]
   /** The node the information was read for (pve_addr / pve_fp of that node). */
   preferred_node: string
+  /** Highest pve-manager version of the cluster nodes (pve-cluster 9.1.17+, pve-manager 9.2.39+). */
+  'pve-version'?: string
   totem: Totem
 }
 

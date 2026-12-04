@@ -8,6 +8,7 @@
 
 import type { Params } from '@/api/client'
 import type { DcOptions } from '@/api/dc-options'
+import { formatDuration } from '@/lib/format'
 import { hexToRgb, type Rgb } from '@/lib/tags'
 import { parseListValue, stringifyPropertyString, tryParsePropertyString, type PropertyMap } from '@/lib/propstring'
 
@@ -30,6 +31,7 @@ export type OptionKey =
   | 'fencing'
   | 'u2f'
   | 'webauthn'
+  | 'token-policy'
   | 'tag-style'
   | 'user-tag-access'
   | 'registered-tags'
@@ -46,6 +48,7 @@ const PROPERTY_KEYS: Partial<Record<OptionKey, { defaultKey?: string }>> = {
   crs: {},
   u2f: {},
   webauthn: {},
+  'token-policy': {},
   'tag-style': {},
   'user-tag-access': {},
   location: {},
@@ -331,31 +334,108 @@ export function formatRate(kib: number): string {
 export interface NextIdForm {
   lower: number | undefined
   upper: number | undefined
+  /** Only suggest IDs that were never used (pve-cluster 9.1.10 / pve-manager 9.2.30). */
+  unique: boolean
+  /** Reject new guest IDs outside the range (and, with unique, used before). */
+  enforce: boolean
 }
 
 export const NEXT_ID_MIN = 100
-export const NEXT_ID_MAX = 999_999_999
+/** Lower is inclusive, upper exclusive: the upper may be 1,000,000,000 to include the highest guest ID. */
+export const NEXT_ID_LOWER_MAX = 999_999_999
+export const NEXT_ID_UPPER_MAX = 1_000_000_000
+export const NEXT_ID_UPPER_DEFAULT = 1_000_000
 
 export function parseNextId(value: unknown): NextIdForm {
   const m = optionMap(value)
   const num = (s: string | undefined) => (s === undefined || !/^\d+$/.test(s) ? undefined : Number(s))
-  return { lower: num(m.lower), upper: num(m.upper) }
+  return { lower: num(m.lower), upper: num(m.upper), unique: m.unique === '1', enforce: m.enforce === '1' }
 }
 
-export function validateNextId(f: NextIdForm): { lower?: string; upper?: string } {
+export function validateNextId(f: Pick<NextIdForm, 'lower' | 'upper'>): { lower?: string; upper?: string } {
   const e: { lower?: string; upper?: string } = {}
-  for (const k of ['lower', 'upper'] as const) {
-    const v = f[k]
-    if (v !== undefined && (v < NEXT_ID_MIN || v > NEXT_ID_MAX)) e[k] = `范围 ${NEXT_ID_MIN}–${NEXT_ID_MAX}`
-  }
+  if (f.lower !== undefined && (f.lower < NEXT_ID_MIN || f.lower > NEXT_ID_LOWER_MAX)) e.lower = `范围 ${NEXT_ID_MIN}–${NEXT_ID_LOWER_MAX}`
+  if (f.upper !== undefined && (f.upper < NEXT_ID_MIN + 1 || f.upper > NEXT_ID_UPPER_MAX)) e.upper = `范围 ${NEXT_ID_MIN + 1}–${NEXT_ID_UPPER_MAX}`
+  // Equal boundaries leave no ID (pve-cluster 9.1.16 rejects them too), also against a default.
   const lower = f.lower ?? NEXT_ID_MIN
-  const upper = f.upper ?? 1_000_000
+  const upper = f.upper ?? NEXT_ID_UPPER_DEFAULT
   if (!e.lower && !e.upper && lower >= upper) e.upper = '必须大于下限'
   return e
 }
 
 export function nextIdValue(f: NextIdForm): string | undefined {
-  return stringifyPropertyString({ lower: f.lower, upper: f.upper }) || undefined
+  return (
+    stringifyPropertyString({ lower: f.lower, upper: f.upper, unique: f.unique ? 1 : undefined, enforce: f.enforce ? 1 : undefined }) ||
+    undefined
+  )
+}
+
+// ------------------------------------------------------------ token policy
+
+export interface TokenPolicyForm {
+  /** The explicit choice; a maximum lifetime implies it anyway. */
+  requireExpiry: boolean
+  /** Edited in days (2 decimals), stored in seconds. */
+  maxDays: number | undefined
+  /** The stored seconds, kept exactly while maxDays is untouched. */
+  storedMax?: number
+  storedDays?: number
+  defaultToMax: boolean
+  disallowExtension: boolean
+  allowExtensionOnRegenerate: boolean
+  requirePrivsep: boolean
+}
+
+export function parseTokenPolicyForm(value: unknown): TokenPolicyForm {
+  const m = optionMap(value)
+  const secs = m['max-lifetime'] !== undefined && /^\d+$/.test(m['max-lifetime']) ? Number(m['max-lifetime']) : undefined
+  const days = secs === undefined ? undefined : Math.ceil((secs / 86400) * 100) / 100
+  return {
+    requireExpiry: m['require-expiry'] === '1',
+    maxDays: days,
+    storedMax: secs,
+    storedDays: days,
+    defaultToMax: m['default-to-max-lifetime'] === '1',
+    disallowExtension: m['disallow-expiry-extension'] === '1',
+    allowExtensionOnRegenerate: m['allow-extension-on-regenerate'] === '1',
+    requirePrivsep: m['require-privilege-separation'] === '1',
+  }
+}
+
+export function tokenPolicyMaxSeconds(f: TokenPolicyForm): number | undefined {
+  if (f.maxDays === undefined) return undefined
+  if (f.storedMax !== undefined && f.maxDays === f.storedDays) return f.storedMax
+  return Math.round(f.maxDays * 86400)
+}
+
+export function validateTokenPolicy(f: TokenPolicyForm): { maxDays?: string } {
+  if (f.maxDays === undefined) return {}
+  const secs = tokenPolicyMaxSeconds(f)!
+  return f.maxDays < 0.01 || secs < 1 ? { maxDays: '至少 0.01 天' } : {}
+}
+
+/** PVE.dc.OptionView token-policy editor: an empty policy deletes the option. */
+export function tokenPolicyValue(f: TokenPolicyForm): string | undefined {
+  const max = tokenPolicyMaxSeconds(f)
+  return (
+    stringifyPropertyString({
+      'require-expiry': f.requireExpiry || max !== undefined ? 1 : undefined,
+      'max-lifetime': max,
+      'default-to-max-lifetime': f.defaultToMax && max !== undefined ? 1 : undefined,
+      'disallow-expiry-extension': f.disallowExtension ? 1 : undefined,
+      'allow-extension-on-regenerate': f.allowExtensionOnRegenerate && f.disallowExtension ? 1 : undefined,
+      'require-privilege-separation': f.requirePrivsep ? 1 : undefined,
+    }) || undefined
+  )
+}
+
+/** "1.5 天" / "12 小时": days with up to 2 decimals, or the duration for less than a day. */
+export function formatLifetime(seconds: number): string {
+  if (seconds >= 86400) {
+    const days = Math.round((seconds / 86400) * 100) / 100
+    return `${days} 天`
+  }
+  return formatDuration(seconds)
 }
 
 // ------------------------------------------------------------ HA / CRS
@@ -676,8 +756,27 @@ export function describeOption(key: OptionKey, options: DcOptions | null | undef
     }
     case 'next-id': {
       const f = parseNextId(v)
-      if (f.lower === undefined && f.upper === undefined) return undefined
-      return `从 ${f.lower ?? NEXT_ID_MIN} 到 ${f.upper ?? 1_000_000}（不含）`
+      if (f.lower === undefined && f.upper === undefined && !f.unique && !f.enforce) return undefined
+      return [
+        `从 ${f.lower ?? NEXT_ID_MIN} 到 ${f.upper ?? NEXT_ID_UPPER_DEFAULT}（不含）`,
+        f.unique && '不重复使用',
+        f.enforce && '强制',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    }
+    case 'token-policy': {
+      const f = parseTokenPolicyForm(v)
+      const max = tokenPolicyMaxSeconds(f)
+      const parts = [
+        (f.requireExpiry || max !== undefined) && '要求过期时间',
+        max !== undefined && `最长 ${formatLifetime(max)}`,
+        f.defaultToMax && max !== undefined && '默认最长有效期',
+        f.disallowExtension && '不允许延长',
+        f.allowExtensionOnRegenerate && f.disallowExtension && '重新生成时可延长',
+        f.requirePrivsep && '要求权限分离',
+      ].filter(Boolean)
+      return parts.length ? parts.join(' · ') : undefined
     }
     case 'ha': {
       const p = parseHaPolicy(v)

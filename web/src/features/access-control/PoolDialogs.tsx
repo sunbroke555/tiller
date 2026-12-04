@@ -2,14 +2,15 @@
 // removal, delete): used by the datacenter pool list and the pool page.
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Search } from 'lucide-react'
+import { Network, Search } from 'lucide-react'
 
 import { createPool, deletePool, poolInvalidate, updatePool } from '@/api/access-control'
 import { useClusterResources } from '@/api/queries'
-import { usePool, usePools, type PoolMember } from '@/api/shell'
+import { useSdnVnets } from '@/api/sdn'
+import { usePool, usePools, type PoolMember, type PoolNetworkMember } from '@/api/shell'
 import { isGuest, isStorage, type GuestResource } from '@/api/types'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
-import { FieldInput, FormDialog, FormField } from '@/components/form'
+import { FieldInput, FormDialog, FormField, NumberInput, SelectField } from '@/components/form'
 import { ResourceIcon } from '@/components/ResourceIcon'
 import { ResponsiveDialog } from '@/components/ResponsiveDialog'
 import { StatusDot } from '@/components/StatusDot'
@@ -21,7 +22,18 @@ import { Notice } from '@/features/replication/ui'
 import { guestName } from '@/lib/resources'
 import { cn } from '@/lib/utils'
 
-import { childPools, poolCommentParams, poolCreateParams, poolIdError, poolMembersParams } from './logic'
+import {
+  childPools,
+  describeVnetScope,
+  parseVnetMember,
+  poolCommentParams,
+  poolCreateParams,
+  poolIdError,
+  poolMembersParams,
+  vnetMemberValue,
+  vnetTagError,
+  type VnetTagScope,
+} from './logic'
 
 interface DialogProps {
   open: boolean
@@ -295,6 +307,89 @@ export function AddStorageDialog({ open, onOpenChange, poolid, members }: Dialog
   )
 }
 
+// ----------------------------------------------------------- VNets
+
+const VNET_SCOPES: { value: VnetTagScope; label: string; description: string }[] = [
+  { value: 'untagged', label: '无 VLAN 标签', description: '不带 VLAN 标签的网卡（或 trunk）' },
+  { value: 'tag', label: '单个 VLAN 标签', description: '只允许指定的 VLAN 标签' },
+  { value: 'all', label: '所有 VLAN 标签', description: '带或不带任意 VLAN 标签' },
+]
+
+/** Add an SDN VNet (PVE.pool.AddVnet, pve-manager 9.2.34): one tag, no tag, or all tags. */
+export function AddVnetDialog({ open, onOpenChange, poolid, members }: DialogProps & { poolid: string; members: readonly PoolMember[] }) {
+  const vnets = useSdnVnets()
+  const [vnet, setVnet] = useState<string | undefined>()
+  const [scope, setScope] = useState<VnetTagScope>('untagged')
+  const [tag, setTag] = useState<number | undefined>()
+  useEffect(() => {
+    if (!open) return
+    setVnet(undefined)
+    setScope('untagged')
+    setTag(undefined)
+  }, [open])
+  // Only applied VNets (the API refuses pending ones), sorted by zone then name.
+  const list = useMemo(
+    () =>
+      (vnets.data ?? [])
+        .filter((v) => v.zone && v.state !== 'new')
+        .sort((a, b) => (a.zone ?? '').localeCompare(b.zone ?? '') || a.vnet.localeCompare(b.vnet)),
+    [vnets.data],
+  )
+  const picked = list.find((v) => v.vnet === vnet)
+  const vlanAware = !!picked?.vlanaware
+  const effectiveScope: VnetTagScope = vlanAware ? scope : 'untagged'
+  const tagErr = vnetTagError(effectiveScope, tag)
+  const value = picked ? vnetMemberValue(picked.zone!, picked.vnet, effectiveScope, tag) : undefined
+  const existing = new Set(members.filter((m): m is PoolNetworkMember => m.type === 'network').map((m) => m.network))
+  const duplicate = value !== undefined && existing.has(value)
+
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={`添加 VNet 到 ${poolid}`}
+      description="资源池的权限会作用到这个 VNet 上，用于控制客户机网卡能接入哪些网络。同一个 VNet 可以加入多个资源池。"
+      submitLabel="添加"
+      submitDisabled={!value || !!tagErr || duplicate}
+      onSubmit={() =>
+        runTask(updatePool(poolMembersParams(poolid, { network: [value!] }, 'add')), {
+          title: `添加 VNet ${picked!.vnet} 到资源池 ${poolid}`,
+          syncSuccessMessage: `已添加到资源池 ${poolid}`,
+          invalidate: poolInvalidate,
+        })
+      }
+    >
+      <FormField label="VNet" name="network" required error={duplicate ? '已经在这个资源池里' : undefined}>
+        <SelectField
+          value={vnet}
+          onValueChange={setVnet}
+          loading={vnets.isPending}
+          placeholder={list.length || vnets.isPending ? '选择 VNet' : '没有已应用的 VNet'}
+          options={list.map((v) => ({
+            value: v.vnet,
+            label: v.alias ? `${v.vnet}（${v.alias}）` : v.vnet,
+            description: `区域 ${v.zone}${v.vlanaware ? ' · VLAN 感知' : ''}`,
+          }))}
+        />
+      </FormField>
+      <FormField label="VLAN 标签" hint={picked && !vlanAware ? '这个 VNet 不是 VLAN 感知的，只能添加不带标签的用法。' : undefined}>
+        <SelectField
+          value={effectiveScope}
+          onValueChange={(v) => setScope(v ?? 'untagged')}
+          disabled={!vlanAware}
+          options={VNET_SCOPES}
+        />
+      </FormField>
+      {effectiveScope === 'tag' && (
+        <FormField label="标签" name="tag" required error={tag !== undefined ? tagErr : undefined}>
+          <NumberInput value={tag} onChange={setTag} min={1} max={4094} placeholder="1–4094" />
+        </FormField>
+      )}
+      {effectiveScope === 'all' && <Notice>需要在这个 VNet 上有 Permissions.Modify，或者可向下传播的 SDN.Allocate 权限。</Notice>}
+    </FormDialog>
+  )
+}
+
 // --------------------------------------------------------- remove members
 
 export function RemoveMembersDialog({ open, onOpenChange, poolid, members }: DialogProps & { poolid: string; members: readonly PoolMember[] }) {
@@ -304,20 +399,22 @@ export function RemoveMembersDialog({ open, onOpenChange, poolid, members }: Dia
   }, [open])
   const guests = members.filter((m): m is GuestResource & { type: 'qemu' | 'lxc' } => m.type === 'qemu' || m.type === 'lxc').sort((a, b) => a.vmid - b.vmid)
   const storages = [...new Set(members.filter((m) => m.type === 'storage').map((m) => (m as { storage: string }).storage))].sort()
+  const networks = members.filter((m): m is PoolNetworkMember => m.type === 'network').sort((a, b) => a.network.localeCompare(b.network))
   const vms = guests.filter((g) => picked.includes(`vm:${g.vmid}`)).map((g) => g.vmid)
   const stores = storages.filter((s) => picked.includes(`st:${s}`))
+  const nets = networks.filter((n) => picked.includes(`net:${n.network}`)).map((n) => n.network)
 
   return (
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
       title={`从 ${poolid} 移除成员`}
-      description="只移出资源池，客户机和存储本身不受影响；通过资源池获得的权限随之失效。"
+      description="只移出资源池，客户机、存储和 VNet 本身不受影响；通过资源池获得的权限随之失效。"
       submitLabel={picked.length ? `移除 ${picked.length} 个` : '移除'}
       destructive
       submitDisabled={picked.length === 0}
       onSubmit={() =>
-        runTask(updatePool(poolMembersParams(poolid, { vms, storage: stores }, 'remove')), {
+        runTask(updatePool(poolMembersParams(poolid, { vms, storage: stores, network: nets }, 'remove')), {
           title: `从资源池 ${poolid} 移除 ${picked.length} 个成员`,
           syncSuccessMessage: `已从资源池 ${poolid} 移除`,
           invalidate: poolInvalidate,
@@ -338,6 +435,18 @@ export function RemoveMembersDialog({ open, onOpenChange, poolid, members }: Dia
                 <span className="truncate text-sm">{s}</span>
               </CheckRow>
             ))}
+            {networks.map((n) => {
+              const info = parseVnetMember(n.network)
+              return (
+                <CheckRow key={n.network} checked={picked.includes(`net:${n.network}`)} onChange={(v) => setPicked((p) => toggle(p, `net:${n.network}`, v))} label={n.text ?? n.network}>
+                  <Network className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="grid min-w-0 flex-1">
+                    <span className="truncate text-sm">{info ? info.vnet : n.network}</span>
+                    {info && <span className="truncate text-xs text-muted-foreground">区域 {info.zone} · {describeVnetScope(info)}</span>}
+                  </span>
+                </CheckRow>
+              )
+            })}
           </ul>
         )}
       </div>

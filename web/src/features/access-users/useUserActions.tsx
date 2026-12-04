@@ -5,7 +5,7 @@ import { accessKeys, deleteUser, unlockTfa, type UserEntry } from '@/api/access-
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { runTask } from '@/components/tasks/tracker'
 
-import { canSetPassword, isTfaLocked } from './model'
+import { canSetPassword, isTfaLocked, rootPamBlocked } from './model'
 import { userPath } from './paths'
 import { PermissionsDialog } from './PermissionsDialog'
 import { useAccess } from './useAccess'
@@ -29,7 +29,7 @@ export interface UserActions {
 
 /** Dialogs and handlers for user actions, shared by the users list and the user page. */
 export function useUserActions(opts: { afterDelete?: string } = {}): UserActions {
-  const { self, userModify } = useAccess()
+  const { self, userModify, rootPamOnly } = useAccess()
   const navigate = useNavigate()
   const [editing, setEditing] = useState<{ open: boolean; userid: string | null }>({ open: false, userid: null })
   const [pw, setPw] = useState<UserRef | null>(null)
@@ -87,12 +87,16 @@ export function useUserActions(opts: { afterDelete?: string } = {}): UserActions
     permissions: setPermsOf,
     unlock: setUnlocking,
     remove: setRemoving,
-    allowed: (u) => ({
-      edit: userModify,
-      password: canSetPassword(u['realm-type']) && (userModify || u.userid === self),
-      unlock: userModify && isTfaLocked(u),
-      remove: userModify && u.userid !== 'root@pam',
-    }),
+    allowed: (u) => {
+      const rootOnly = rootPamBlocked(u.userid, self, rootPamOnly)
+      return {
+        edit: userModify && !rootOnly,
+        password: canSetPassword(u['realm-type']) && (userModify || u.userid === self) && !rootOnly,
+        unlock: userModify && isTfaLocked(u) && !rootOnly,
+        // Nobody may delete root@pam.
+        remove: userModify && u.userid !== 'root@pam',
+      }
+    },
     host,
   }
 }

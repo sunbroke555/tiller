@@ -64,7 +64,8 @@ export interface VzdumpDefaults {
   mode?: 'snapshot' | 'suspend' | 'stop'
   compress?: string
   'notes-template'?: string
-  'notification-mode'?: 'auto' | 'legacy-sendmail' | 'notification-system'
+  /** 'none' since pve-manager 9.2.27. */
+  'notification-mode'?: 'auto' | 'legacy-sendmail' | 'notification-system' | 'none'
   mailto?: string
   /** Property string ("keep-last=3,keep-daily=7") or, from some versions, an object. */
   'prune-backups'?: string | Record<string, string | number>

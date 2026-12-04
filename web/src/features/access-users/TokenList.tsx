@@ -31,7 +31,7 @@ import { useAccess } from './useAccess'
  */
 export function TokenList({ userid }: { userid?: string }) {
   const users = useUsers()
-  const { self, userModify } = useAccess()
+  const { self, userModify, rootPamOnly } = useAccess()
   const [editing, setEditing] = useState<{ open: boolean; token: TokenRow | null }>({ open: false, token: null })
   const [secret, setSecret] = useState<TokenSecret | null>(null)
   const [showSecret, setShowSecret] = useState(false)
@@ -41,7 +41,7 @@ export function TokenList({ userid }: { userid?: string }) {
 
   const all = tokenRows(users.data ?? [])
   const list = userid ? all.filter((t) => t.userid === userid) : all
-  const canAdd = userid ? canManageTokensOf(userid, self, userModify) : true
+  const canAdd = userid ? canManageTokensOf(userid, self, userModify, rootPamOnly) : true
   const reveal = (s: TokenSecret) => {
     setSecret(s)
     setShowSecret(true)
@@ -75,7 +75,7 @@ export function TokenList({ userid }: { userid?: string }) {
       ) : (
         <ul aria-label="API 令牌列表" className="divide-y divide-border/60">
           {list.map((t) => {
-            const manage = canManageTokensOf(t.userid, self, userModify)
+            const manage = canManageTokensOf(t.userid, self, userModify, rootPamOnly)
             return (
               <li key={t.id} data-testid="token-row" data-token={t.id} className="flex min-h-16 items-center gap-3 py-3 pr-2 pl-(--card-p) lg:pr-(--card-p)">
                 <span

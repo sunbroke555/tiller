@@ -116,11 +116,12 @@ test.describe('datacenter options on the lab', { tag: '@lab' }, () => {
       })
 
       await test.step('next-id range is validated', async () => {
-        const dialog = await openOption(page, 'next-id', 'VMID 自动分配范围')
+        const dialog = await openOption(page, 'next-id', '客户机 ID 自动分配')
         await dialog.getByRole('textbox', { name: '下限' }).fill('6000')
         await dialog.getByRole('textbox', { name: '上限' }).fill('5000')
-        await dialog.getByRole('button', { name: '保存' }).click()
+        // Checked while typing; saving stays disabled.
         await expect(dialog.getByText('必须大于下限')).toBeVisible()
+        await expect(dialog.getByRole('button', { name: '保存' })).toBeDisabled()
         // The default range, written out: harmless for the other areas.
         await dialog.getByRole('textbox', { name: '下限' }).fill('100')
         await dialog.getByRole('textbox', { name: '上限' }).fill('1000000')

@@ -342,7 +342,7 @@ export const CEPH_RELEASES: CephRelease[] = [
   { release: 'tentacle', version: '20.2' },
 ]
 
-const MAJOR_RELEASE: Record<number, string> = { 17: 'quincy', 18: 'reef', 19: 'squid', 20: 'tentacle' }
+const MAJOR_RELEASE: Record<number, string> = { 17: 'quincy', 18: 'reef', 19: 'squid', 20: 'tentacle', 21: 'umbrella' }
 
 export function releaseOfVersion(version: string | undefined): string | undefined {
   const major = Number(String(version ?? '').split('.')[0])
@@ -379,16 +379,26 @@ export function releaseOptions(fromNode: readonly CephReleaseInfo[] | null | und
 }
 
 /**
- * Release to preselect: the one already running in the cluster, else the one
- * the node recommends, else the newest installable one.
+ * Release to preselect. Since pve-manager 9.2.35 (`nodeDefaultFirst`) the
+ * node's `is-default` is what `pveceph install` would pick — the newest release
+ * running in the cluster, else the default for new setups (Tentacle; Umbrella
+ * is opt-in) — so it wins, like the official wizard. Older nodes mark only the
+ * default for new setups, so the release running in the cluster goes first
+ * there. Without either: the newest installable stable release.
  */
-export function defaultRelease(clusterVersion: string | undefined, options: readonly CephReleaseOption[] = releaseOptions(null)): string {
+export function defaultRelease(
+  clusterVersion: string | undefined,
+  options: readonly CephReleaseOption[] = releaseOptions(null),
+  nodeDefaultFirst = false,
+): string {
   const installable = options.filter((o) => !o.unavailable)
+  const recommended = installable.find((o) => o.isDefault)
+  if (nodeDefaultFirst && recommended) return recommended.release
   const running = releaseOfVersion(clusterVersion)
   if (running && installable.some((x) => x.release === running)) return running
-  const recommended = installable.find((o) => o.isDefault)
   if (recommended) return recommended.release
-  return (installable[installable.length - 1] ?? options[options.length - 1] ?? CEPH_RELEASES[CEPH_RELEASES.length - 1]!).release
+  const stable = installable.filter((o) => !o.preview)
+  return (stable[stable.length - 1] ?? installable[installable.length - 1] ?? options[options.length - 1] ?? CEPH_RELEASES[CEPH_RELEASES.length - 1]!).release
 }
 
 export type CephRepository = 'enterprise' | 'no-subscription' | 'test' | 'manual'
@@ -822,7 +832,8 @@ export const POOL_NAME_RE = /^[^:/\s]+$/
 export interface PoolForm {
   name: string
   size: number
-  minSize: number
+  /** null while the field is empty (it must not be saved empty). */
+  minSize: number | null
   crushRule: string
   pgNum: number
   pgNumMin: number | null
@@ -852,13 +863,14 @@ export function defaultPoolForm(defaultSize = 3, defaultMinSize = 2): PoolForm {
 }
 
 /** Official sizeChange: min_size follows round(size / 2) when that is > 1. */
-export function minSizeFor(size: number, current: number): number {
+export function minSizeFor(size: number, current: number | null): number | null {
   const m = Math.round(size / 2)
   return m > 1 ? m : current
 }
 
 /** Data-safety warning under min_size (official hints). */
-export function minSizeWarning(size: number, minSize: number): string | null {
+export function minSizeWarning(size: number, minSize: number | null): string | null {
+  if (minSize == null) return null
   if (minSize === 1) return 'min_size 为 1 有丢失数据的风险，不建议使用'
   if (minSize < size / 2 && minSize !== size) return 'min_size 小于 size 的一半可能导致数据丢失、PG 不完整或对象丢失'
   return null
@@ -870,6 +882,7 @@ export function poolFormError(f: PoolForm, existing: readonly string[] = []): st
   if (!POOL_NAME_RE.test(name)) return '名称不能包含空格、冒号或斜杠'
   if (existing.includes(name)) return '已有同名存储池'
   if (f.size < 1 || f.size > 7) return 'size 应为 1–7'
+  if (f.minSize == null || !Number.isInteger(f.minSize)) return '请填写最小副本数（min_size）'
   if (f.minSize < 1 || f.minSize > 7) return 'min_size 应为 1–7'
   if (f.minSize > f.size) return 'min_size 不能大于 size'
   if (f.pgNum < 1 || f.pgNum > 32768) return 'PG 数应为 1–32768'
@@ -888,7 +901,7 @@ export function poolCreateParams(f: PoolForm): Params {
   const out: Params = {
     name: f.name.trim(),
     size: f.size,
-    min_size: f.minSize,
+    min_size: f.minSize ?? undefined,
     pg_num: f.pgNum,
     pg_autoscale_mode: f.autoscale,
     application: f.application,
@@ -924,7 +937,7 @@ export function poolFormFromStatus(s: CephPoolStatus): PoolForm {
 export function poolUpdateParams(before: PoolForm, after: PoolForm): Params | null {
   const out: Params = {}
   if (after.size !== before.size) out.size = after.size
-  if (after.minSize !== before.minSize) out.min_size = after.minSize
+  if (after.minSize !== before.minSize && after.minSize != null) out.min_size = after.minSize
   if (after.crushRule !== before.crushRule && after.crushRule) out.crush_rule = after.crushRule
   if (after.pgNum !== before.pgNum) out.pg_num = after.pgNum
   if (after.pgNumMin !== before.pgNumMin) out.pg_num_min = after.pgNumMin ?? 0

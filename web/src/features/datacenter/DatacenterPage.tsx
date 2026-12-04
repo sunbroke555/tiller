@@ -36,10 +36,13 @@ import { nodePath } from '@/lib/resources'
 import { cn } from '@/lib/utils'
 import { METRIC_TEXT, USAGE_HINT, usageTone } from '@/lib/metric-status'
 
+import { CopyValue } from '@/features/cluster/ui'
+
 import { useCountedStorages } from './countedStorages'
 import { CountedStoragesDialog } from './CountedStoragesDialog'
 import {
   SUBSCRIPTION_LABEL,
+  clusterIdOf,
   clusterUsage,
   guestCounts,
   healthReport,
@@ -98,7 +101,7 @@ export function DatacenterPage() {
 
       <div className="grid grid-cols-1 gap-(--section-gap)">
         <div className="grid grid-cols-1 gap-(--row-gap) lg:grid-cols-3">
-          <HealthCard report={report} loading={status.isPending} />
+          <HealthCard report={report} clusterId={clusterIdOf(status.data ?? [])} loading={status.isPending} />
           <GuestsCard counts={counts} loading={resources.isPending} />
           <GlassCard aria-labelledby="dc-usage">
             <CardTitle
@@ -212,7 +215,7 @@ const HEALTH_META: Record<Health, { icon: LucideIcon; label: string; tone: strin
   critical: { icon: CircleX, label: '存在故障', tone: 'text-destructive', ring: 'bg-destructive/12 ring-destructive/25' },
 }
 
-function HealthCard({ report, loading }: { report: ReturnType<typeof healthReport>; loading: boolean }) {
+function HealthCard({ report, clusterId, loading }: { report: ReturnType<typeof healthReport>; clusterId: string | null; loading: boolean }) {
   const meta = HEALTH_META[report.health]
   return (
     <GlassCard aria-labelledby="dc-health">
@@ -256,6 +259,12 @@ function HealthCard({ report, loading }: { report: ReturnType<typeof healthRepor
               </>
             )}
           </dl>
+          {clusterId && (
+            <div className="mt-3 grid gap-1 text-sm" data-testid="cluster-id">
+              <span className="text-muted-foreground">集群 ID</span>
+              <CopyValue label="集群 ID" value={clusterId} />
+            </div>
+          )}
         </>
       )}
     </GlassCard>

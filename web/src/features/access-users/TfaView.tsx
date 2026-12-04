@@ -8,6 +8,7 @@ import { GlassCard } from '@/components/GlassCard'
 import { ErrorState, LoadingRows } from '@/components/QueryState'
 import { Button } from '@/components/ui/button'
 
+import { rootPamBlocked } from './model'
 import { TfaAddDialog } from './TfaDialogs'
 import { TfaUserCard } from './TfaUserCard'
 import { ListHeader } from './ui'
@@ -18,7 +19,7 @@ import { useUserActions } from './useUserActions'
 export function TfaView() {
   const tfa = useAllTfa()
   const users = useUsers()
-  const { self, userModify } = useAccess()
+  const { self, userModify, rootPamOnly } = useAccess()
   const actions = useUserActions()
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState<{ open: boolean; user?: string }>({ open: false })
@@ -62,7 +63,7 @@ export function TfaView() {
           user={u}
           linkUser
           canManage={canManage(u.userid)}
-          canUnlock={userModify}
+          canUnlock={userModify && !rootPamBlocked(u.userid, self, rootPamOnly)}
           onAdd={() => setAdding({ open: true, user: u.userid })}
           onUnlock={() => actions.unlock(u.userid)}
           onChanged={refresh}

@@ -63,8 +63,12 @@ export function InstallWizard({ initialNode, base }: { initialNode?: string | un
   const releasesSupport = usePveFeature('cephReleases', node)
   const nodeReleases = useCephReleases(node, releasesSupport !== 'unsupported')
   const releases = useMemo(() => releaseOptions(nodeReleases.data), [nodeReleases.data])
+  // 9.2.35+: the node's default already accounts for the release running in the cluster.
+  const nodeDefaultFirst = usePveFeature('cephDefaultRelease', node) === 'supported'
   const chosenRelease =
-    release && releases.some((r) => r.release === release && !r.unavailable) ? release : defaultRelease(clusterVersion, releases)
+    release && releases.some((r) => r.release === release && !r.unavailable)
+      ? release
+      : defaultRelease(clusterVersion, releases, nodeDefaultFirst)
 
   // Install state of the node: polled fast while the shell runs.
   const nodeStatus = useNodeCephStatus(node, { refetchInterval: step === 1 ? 2_000 : 10_000 })

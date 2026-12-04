@@ -22,6 +22,8 @@ export interface JoinInfo {
   /** Link number → the peer's address on that link. */
   peerLinks: Record<string, string>
   ring_addr: string[]
+  /** The cluster's newest Proxmox VE version, when the cluster reports it. */
+  pveVersion?: string
   totem: Totem
 }
 
@@ -41,6 +43,8 @@ export function buildJoinInfo(data: ClusterJoinData): JoinInfo | null {
     peerLinks,
     ring_addr,
     totem: data.totem,
+    // older clusters do not expose their version
+    ...(data['pve-version'] ? { pveVersion: data['pve-version'] } : {}),
   }
 }
 
@@ -86,7 +90,33 @@ export function decodeJoinInfo(text: string): JoinInfo | null {
     peerLinks,
     ring_addr: Array.isArray(o.ring_addr) ? o.ring_addr.filter((a): a is string => typeof a === 'string') : [],
     totem: o.totem as Totem,
+    ...(typeof o.pveVersion === 'string' && o.pveVersion ? { pveVersion: o.pveVersion } : {}),
   }
+}
+
+/**
+ * Version mismatch between the joining node and the cluster
+ * (ClusterJoinNodeWindow.updateVersionHint, pve-manager 9.2.39): another
+ * minor version gives a hint, another major version a warning. Joining stays
+ * possible either way. null when equal or unknown.
+ */
+export function joinVersionHint(localVersion: string | undefined, clusterVersion: string | undefined): { level: 'hint' | 'warning'; text: string } | null {
+  const parse = (v: string | undefined) => {
+    const m = typeof v === 'string' ? /^(\d+)\.(\d+)/.exec(v) : null
+    return m ? [Number(m[1]), Number(m[2])] : null
+  }
+  const local = parse(localVersion)
+  const cluster = parse(clusterVersion)
+  if (!local || !cluster || (local[0] === cluster[0] && local[1] === cluster[1])) return null
+  const localOlder = local[0]! < cluster[0]! || (local[0] === cluster[0] && local[1]! < cluster[1]!)
+  const text = `本节点运行 Proxmox VE ${localVersion}，集群中最新的节点运行 Proxmox VE ${clusterVersion}。`
+  if (local[0] !== cluster[0]) {
+    return {
+      level: 'warning',
+      text: `${text}不同的大版本只在升级期间临时支持。${localOlder ? '请先升级本节点再加入。' : '请先升级集群再加入。'}`,
+    }
+  }
+  return { level: 'hint', text: `${text}${localOlder ? '建议先升级本节点再加入。' : '建议先升级集群再加入。'}` }
 }
 
 // ----------------------------------------------------------------- links

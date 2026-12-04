@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import type { UserEntry } from '@/api/access-users'
+import { NO_TOKEN_POLICY, parseTokenPolicy, type TokenPolicy, type UserEntry } from '@/api/access-users'
 
 import {
+  canManageTokensOf,
   canSetPassword,
   createTokenParams,
   createUserParams,
@@ -19,7 +20,11 @@ import {
   splitUserid,
   tfaEditParams,
   tfaEntryLocked,
+  tokenExpiryErrors,
+  tokenFormFrom,
   tokenIdError,
+  tokenRules,
+  rootPamBlocked,
   tokenRows,
   updateTokenParams,
   updateUserParams,
@@ -153,7 +158,7 @@ describe('tokens', () => {
     expect(createTokenParams({ ...emptyTokenForm('a@pve'), tokenid: 'ci', privsep: false, comment: ' ci ' })).toEqual({ privsep: 0, expire: 0, comment: 'ci' })
   })
   it('update: changed fields; cleared comment → delete', () => {
-    const before = { userid: 'a@pve', tokenid: 'ci', privsep: true, expire: '', comment: 'old' }
+    const before = { userid: 'a@pve', tokenid: 'ci', privsep: true, expire: '', comment: 'old', regenerate: false }
     expect(updateTokenParams(before, before)).toBeNull()
     expect(updateTokenParams(before, { ...before, comment: '' })).toEqual({ delete: 'comment' })
     expect(updateTokenParams(before, { ...before, privsep: false, expire: '2027-01-01' })).toEqual({ privsep: 0, expire: dateToExpire('2027-01-01') })
@@ -174,5 +179,128 @@ describe('groups and permissions', () => {
       { name: 'Sys.Audit', propagate: false },
     ])
     expect(permissionRows({ '/vms': { 'VM.Audit': 1 }, '/': { 'Sys.Audit': 1 } }, 'vm.audit').map((r) => r.path)).toEqual(['/vms'])
+  })
+})
+
+describe('token policy (datacenter token-policy, PVE.dc.TokenEdit of 9.2.31)', () => {
+  const policy = (p: Partial<TokenPolicy>): TokenPolicy => ({ ...NO_TOKEN_POLICY, ...p })
+  const NOW_S = Math.floor(NOW / 1000)
+  const DAY = 86400
+
+  it('parses the option as GET /cluster/options returns it (object) or as a string', () => {
+    expect(parseTokenPolicy(undefined)).toEqual(NO_TOKEN_POLICY)
+    expect(parseTokenPolicy({ 'require-expiry': 1, 'max-lifetime': 7776000, 'require-privilege-separation': 1, 'disallow-expiry-extension': 0 })).toEqual({
+      ...NO_TOKEN_POLICY,
+      requireExpiry: true,
+      maxLifetime: 7776000,
+      requirePrivsep: true,
+    })
+    expect(parseTokenPolicy('max-lifetime=3600,default-to-max-lifetime=1,disallow-expiry-extension=1,allow-extension-on-regenerate=1')).toEqual({
+      ...NO_TOKEN_POLICY,
+      maxLifetime: 3600,
+      defaultToMax: true,
+      disallowExtension: true,
+      allowExtensionOnRegenerate: true,
+    })
+  })
+
+  it('no policy: the dialog stays as before', () => {
+    const r = tokenRules(NO_TOKEN_POLICY, { create: true, nowMs: NOW })
+    expect(r).toMatchObject({ expiryRequired: false, useLifetime: false, lockPrivsep: false, offerRegenerate: false })
+    expect(r.maxDate).toBeUndefined()
+    expect(tokenExpiryErrors(emptyTokenForm('a@pve'), r)).toEqual({})
+  })
+
+  it('create: requires and pre-fills a compliant date, bounds the picker, locks privsep', () => {
+    const r = tokenRules(policy({ maxLifetime: 90 * DAY, requirePrivsep: true }), { create: true, nowMs: NOW })
+    const last = expireToDate(NOW_S + 90 * DAY)
+    expect(r).toMatchObject({ expiryRequired: true, maxDate: last, prefillDate: last, useLifetime: false, lockPrivsep: true })
+    const f = { ...emptyTokenForm('a@pve'), tokenid: 'ci', expire: last, privsep: false }
+    expect(tokenExpiryErrors(f, r)).toEqual({})
+    const params = createTokenParams(f, r, NOW)
+    expect(params.privsep).toBe(1)
+    expect(Number(params.expire)).toBeLessThanOrEqual(NOW_S + 90 * DAY)
+    expect(tokenExpiryErrors({ ...f, expire: '' }, r).expire).toBeDefined()
+    expect(tokenExpiryErrors({ ...f, expire: expireToDate(NOW_S + 91 * DAY) }, r).expire).toBe(`不能晚于 ${last}`)
+    // require-expiry alone: a date is required, any date
+    expect(tokenRules(policy({ requireExpiry: true }), { create: true, nowMs: NOW })).toMatchObject({ expiryRequired: true, maxDate: undefined })
+  })
+
+  it('create: asks for a lifetime when no date fits a sub-day maximum', () => {
+    const r = tokenRules(policy({ maxLifetime: 3600 }), { create: true, nowMs: NOW })
+    expect(r).toMatchObject({ useLifetime: true, lifetimeVisible: true, lifetimeRequired: true, lifetimeMax: 3600, expiryRequired: false })
+    const f = { ...emptyTokenForm('a@pve'), tokenid: 'ci' }
+    expect(tokenExpiryErrors(f, r).lifetime).toBeDefined()
+    expect(tokenExpiryErrors({ ...f, lifetime: 3601 }, r).lifetime).toBe('最多 3600 秒')
+    expect(createTokenParams({ ...f, lifetime: 600 }, r, NOW)).toEqual({ privsep: 1, expire: NOW_S + 600 })
+    // A one-day maximum still contains the next midnight at noon.
+    expect(tokenRules(policy({ maxLifetime: DAY }), { create: true, nowMs: NOW }).useLifetime).toBe(false)
+  })
+
+  it('edit keeps the stored expiration date exactly when other settings change', () => {
+    const expire = NOW_S + 10 * DAY + 3 * 3600 + 17 // not a midnight
+    const before = tokenFormFrom({ userid: 'a@pve', tokenid: 'ci', id: 'a@pve!ci', expire, privsep: 1, comment: 'old' })
+    expect(updateTokenParams(before, { ...before, comment: 'new' }, tokenRules(NO_TOKEN_POLICY, { create: false, originalExpire: expire }))).toEqual({
+      comment: 'new',
+    })
+  })
+
+  it('edit without extension: bounded by the current date, regenerating may extend', () => {
+    const expire = NOW_S + 10 * DAY
+    const p = policy({ maxLifetime: 90 * DAY, disallowExtension: true, allowExtensionOnRegenerate: true })
+    const before = tokenFormFrom({ userid: 'a@pve', tokenid: 'ci', id: 'a@pve!ci', expire, privsep: 1 })
+    const r = tokenRules(p, { create: false, originalExpire: expire, originalPrivsep: true, nowMs: NOW })
+    expect(r).toMatchObject({ expiryRequired: true, maxDate: expireToDate(expire), offerRegenerate: true })
+    const later = { ...before, expire: expireToDate(expire + 5 * DAY) }
+    expect(tokenExpiryErrors(later, r).expire).toBeDefined()
+    expect(tokenExpiryErrors({ ...before, expire: '' }, r).expire).toBeDefined()
+    // with regenerate: up to the maximum lifetime, and the request regenerates
+    const regen = { ...later, regenerate: true }
+    const r2 = tokenRules(p, { create: false, originalExpire: expire, originalPrivsep: true, regenerate: true, nowMs: NOW })
+    expect(r2.maxDate).toBe(expireToDate(NOW_S + 90 * DAY))
+    expect(tokenExpiryErrors(regen, r2)).toEqual({})
+    expect(updateTokenParams(before, regen, r2, NOW)).toEqual({ expire: dateToExpire(regen.expire), regenerate: 1 })
+    // regenerate is not offered without allow-extension-on-regenerate
+    expect(tokenRules({ ...p, allowExtensionOnRegenerate: false }, { create: false, originalExpire: expire }).offerRegenerate).toBe(false)
+    expect(updateTokenParams(before, regen, tokenRules({ ...p, allowExtensionOnRegenerate: false }, { create: false, originalExpire: expire }))).not.toHaveProperty('regenerate')
+  })
+
+  it('edit: a token that predates the policy stays editable', () => {
+    const p = policy({ maxLifetime: 30 * DAY, requirePrivsep: true })
+    // no expiry, full privileges
+    const r = tokenRules(p, { create: false, originalExpire: 0, originalPrivsep: false, nowMs: NOW })
+    expect(r).toMatchObject({ expiryRequired: false, lockPrivsep: false })
+    // an expiry beyond the maximum: no bound, so other edits still validate
+    const far = NOW_S + 365 * DAY
+    const r2 = tokenRules(p, { create: false, originalExpire: far, originalPrivsep: true, nowMs: NOW })
+    expect(r2.maxDate).toBeUndefined()
+    expect(r2.lockPrivsep).toBe(true)
+    const before = tokenFormFrom({ userid: 'a@pve', tokenid: 'ci', id: 'a@pve!ci', expire: far, privsep: 1 })
+    expect(tokenExpiryErrors(before, r2)).toEqual({})
+  })
+
+  it('edit with a sub-day maximum: the lifetime is capped at the current date when extending is forbidden', () => {
+    const expire = NOW_S + 1200
+    const p = policy({ maxLifetime: 3600, disallowExtension: true })
+    const r = tokenRules(p, { create: false, originalExpire: expire, nowMs: NOW })
+    expect(r).toMatchObject({ useLifetime: true, lifetimeVisible: true, lifetimeRequired: false, lifetimeMax: 1200, expireCap: expire })
+    const before = tokenFormFrom({ userid: 'a@pve', tokenid: 'ci', id: 'a@pve!ci', expire, privsep: 1 })
+    expect(updateTokenParams(before, before, r, NOW)).toBeNull()
+    expect(updateTokenParams(before, { ...before, lifetime: 600 }, r, NOW + 1000_000)).toEqual({ expire })
+    // already expired: nothing left to shorten
+    expect(tokenRules(p, { create: false, originalExpire: NOW_S - 5, nowMs: NOW }).lifetimeVisible).toBe(false)
+  })
+})
+
+describe('root@pam hardening (libpve-access-control 9.2.4)', () => {
+  it('only root@pam itself manages root@pam', () => {
+    expect(rootPamBlocked('root@pam', 'admin@pve', true)).toBe(true)
+    expect(rootPamBlocked('root@pam', 'root@pam!tiller', true)).toBe(true) // its tokens do not count
+    expect(rootPamBlocked('root@pam', 'root@pam', true)).toBe(false)
+    expect(rootPamBlocked('alice@pve', 'admin@pve', true)).toBe(false)
+    expect(rootPamBlocked('root@pam', 'admin@pve', false)).toBe(false) // older PVE
+    expect(canManageTokensOf('root@pam', 'admin@pve', true, true)).toBe(false)
+    expect(canManageTokensOf('root@pam', 'admin@pve', true, false)).toBe(true)
+    expect(canManageTokensOf('alice@pve', 'admin@pve', true, true)).toBe(true)
   })
 })

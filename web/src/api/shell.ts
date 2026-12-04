@@ -74,9 +74,23 @@ export function useCephStatus(enabled = true) {
 
 // ---------------------------------------------------------------- pools
 
+/**
+ * An SDN VNet in a pool (pve-manager 9.2.34): `network` is "vnet/<zone>/<vnet>"
+ * with an optional "/<tag>" or "/*" (all tags); id is "network/" + network.
+ */
+export interface PoolNetworkMember {
+  type: 'network'
+  'network-type': 'vnet'
+  id: string
+  network: string
+  /** "vnet (zone)" / "vnet.tag (zone)". */
+  text?: string
+}
+
 export type PoolMember =
   | (GuestResource & { type: 'qemu' | 'lxc' })
   | (StorageResource & { type: 'storage' })
+  | PoolNetworkMember
 
 export interface PoolInfo {
   poolid: string

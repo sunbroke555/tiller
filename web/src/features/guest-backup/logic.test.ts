@@ -23,6 +23,7 @@ import {
   validateGuestName,
   validateSnapshotName,
   vzdumpParams,
+  notesTemplateVars,
   type BackupNowForm,
   type RestoreForm,
 } from './logic'
@@ -172,6 +173,16 @@ describe('vzdumpParams', () => {
     expect(notificationModeFromDefaults({ 'notification-mode': 'auto', mailto: 'x@y' })).toBe('legacy-sendmail')
     expect(notificationModeFromDefaults({ 'notification-mode': 'auto' })).toBe('notification-system')
     expect(notificationModeFromDefaults({ 'notification-mode': 'legacy-sendmail' })).toBe('legacy-sendmail')
+    // pve-manager 9.2.27
+    expect(notificationModeFromDefaults({ 'notification-mode': 'none', mailto: 'x@y' })).toBe('none')
+    const none = vzdumpParams(100, { ...form, notificationMode: 'none', mailto: 'a@b.c' }, { type: 'qemu', pbs: false })
+    expect(none['notification-mode']).toBe('none')
+    expect(none).not.toHaveProperty('mailto')
+  })
+
+  it('offers {{uid}} in the notes template only where PVE knows it (9.2.33)', () => {
+    expect(notesTemplateVars(true)).toContain('uid')
+    expect(notesTemplateVars(false)).toEqual(['guestname', 'vmid', 'node', 'cluster'])
   })
 })
 

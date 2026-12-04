@@ -72,6 +72,10 @@ export const PVE_FEATURES = {
   storageRemoveDigest: { pkg: 'libpve-storage-perl', min: '9.1.22' },
   /** iSCSI storage option managed-multipath. */
   iscsiManagedMultipath: { pkg: 'libpve-storage-perl', min: '9.1.19' },
+  /** Only root@pam may modify root@pam, its tokens and its TFA lock (libpve-access-control 9.2.4). */
+  rootPamOnly: { pkg: 'libpve-access-control', min: '9.2.4' },
+  /** GET /nodes/{node}/ceph/releases: is-default accounts for the release running in the cluster (Umbrella opt-in). */
+  cephDefaultRelease: { pkg: 'pve-manager', min: '9.2.35' },
 } as const satisfies Record<string, { pkg: string; min: string }>
 
 export type PveFeature = keyof typeof PVE_FEATURES

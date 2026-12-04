@@ -868,18 +868,66 @@ export function poolCommentParams(poolid: string, before: string | undefined, co
 /** PUT /pools to add (allow-move, like the official dialog) or remove members. */
 export function poolMembersParams(
   poolid: string,
-  members: { vms?: readonly number[]; storage?: readonly string[] },
+  members: { vms?: readonly number[]; storage?: readonly string[]; network?: readonly string[] },
   mode: 'add' | 'remove',
 ): Params {
   const params: Params = { poolid }
   if (members.vms?.length) params.vms = members.vms.join(',')
   if (members.storage?.length) params.storage = members.storage.join(',')
+  if (members.network?.length) params.network = members.network.join(',')
   if (mode === 'add') {
     if (members.vms?.length) params['allow-move'] = 1
   } else {
     params.delete = 1
   }
   return params
+}
+
+// ------------------------------------------------------ pool VNet members
+
+/** Which VLAN tags of a VNet the pool covers (PVE.pool.AddVnet). */
+export type VnetTagScope = 'untagged' | 'tag' | 'all'
+
+/**
+ * The pool `network` value of a VNet (API2/Pool.pm, pve-manager 9.2.34):
+ * "vnet/<zone>/<vnet>" allows devices without VLAN tag (or trunks), a trailing
+ * "/<tag>" that tag, "/*" any tag. Tags need a VLAN-aware VNet.
+ */
+export function vnetMemberValue(zone: string, vnet: string, scope: VnetTagScope, tag?: number): string {
+  const base = `vnet/${zone}/${vnet}`
+  if (scope === 'all') return `${base}/*`
+  if (scope === 'tag' && tag !== undefined) return `${base}/${tag}`
+  return base
+}
+
+export function vnetTagError(scope: VnetTagScope, tag: number | undefined): string | undefined {
+  if (scope !== 'tag') return undefined
+  if (tag === undefined) return '请输入 VLAN 标签'
+  return Number.isInteger(tag) && tag >= 1 && tag <= 4094 ? undefined : '范围 1–4094'
+}
+
+export interface VnetMemberInfo {
+  zone: string
+  vnet: string
+  scope: VnetTagScope
+  tag?: number
+}
+
+/** "vnet/z1/v1/20" → { zone: 'z1', vnet: 'v1', scope: 'tag', tag: 20 }; null for other kinds. */
+export function parseVnetMember(network: string): VnetMemberInfo | null {
+  const m = /^vnet\/([^/]+)\/([^/]+)(?:\/(\d{1,4}|\*))?$/.exec(network)
+  if (!m) return null
+  const [, zone, vnet, tag] = m
+  if (tag === undefined) return { zone: zone!, vnet: vnet!, scope: 'untagged' }
+  if (tag === '*') return { zone: zone!, vnet: vnet!, scope: 'all' }
+  return { zone: zone!, vnet: vnet!, scope: 'tag', tag: Number(tag) }
+}
+
+/** What a VNet member allows, in words. */
+export function describeVnetScope(info: VnetMemberInfo): string {
+  if (info.scope === 'all') return '所有 VLAN 标签'
+  if (info.scope === 'tag') return `VLAN ${info.tag}`
+  return '无 VLAN 标签'
 }
 
 /** Child pools of `poolid` among `all` ("a" → "a/b", "a/b/c"). */

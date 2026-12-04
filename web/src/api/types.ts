@@ -59,6 +59,8 @@ export interface NodeResource extends ResourceBase {
   maxdisk?: number
   uptime?: number
   level?: string
+  /** A standalone node reports its own ID here (pve-manager 9.2.33). */
+  'cluster-id'?: string
   'cgroup-mode'?: number
 }
 
@@ -132,6 +134,8 @@ export interface ClusterStatusCluster {
   nodes: number
   quorate: PveBool
   version: number
+  /** Random cluster ID (pve-cluster 9.1.13, pve-manager 9.2.33). */
+  'cluster-id'?: string
 }
 
 export interface ClusterStatusNode {
@@ -143,6 +147,8 @@ export interface ClusterStatusNode {
   local?: PveBool
   ip?: string
   level?: string
+  /** A standalone node reports its own ID here (pve-manager 9.2.33). */
+  'cluster-id'?: string
 }
 
 export type ClusterStatusEntry = ClusterStatusCluster | ClusterStatusNode
@@ -161,6 +167,8 @@ export interface NodeListEntry {
   maxdisk?: number
   uptime?: number
   level?: string
+  /** A standalone node reports its own ID here (pve-manager 9.2.33). */
+  'cluster-id'?: string
   id?: string
   ssl_fingerprint?: string
 }

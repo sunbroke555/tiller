@@ -20,7 +20,8 @@ import {
 import { ErrorState } from '@/components/QueryState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { runTask } from '@/components/tasks/tracker'
-import { NOTES_TEMPLATE_VARS, type BackupCompress, type PbsChangeDetection } from '@/features/guest-backup/logic'
+import { notesTemplateVars, type BackupCompress, type NotesTemplateVar, type PbsChangeDetection } from '@/features/guest-backup/logic'
+import { usePveFeature } from '@/api/pve-features'
 import { ChoiceCards, Notice } from '@/features/guest-backup/ui'
 
 import { GuestPicker } from './GuestPicker'
@@ -47,17 +48,20 @@ export interface JobEditDialogProps {
   jobId?: string | null | undefined
 }
 
-const VAR_LABEL: Record<(typeof NOTES_TEMPLATE_VARS)[number], string> = {
+const VAR_LABEL: Record<NotesTemplateVar, string> = {
   guestname: '客户机名称',
   vmid: 'VMID',
   node: '节点',
   cluster: '集群',
+  uid: '客户机唯一 ID',
 }
 
 /** Create / edit a scheduled backup job (PVE.dc.BackupEdit). */
 export function JobEditDialog({ open, onOpenChange, jobId }: JobEditDialogProps) {
   const create = !jobId
   const job = useBackupJob(open && !create ? jobId : null)
+  const noneSupport = usePveFeature('backupNotificationNone')
+  const uidSupport = usePveFeature('guestIdentity')
   const [form, setForm] = useState<JobForm>(defaultJobForm)
   const [attempted, setAttempted] = useState(false)
   const loadedFor = useRef<string | null>(null)
@@ -278,7 +282,7 @@ export function JobEditDialog({ open, onOpenChange, jobId }: JobEditDialogProps)
               hint={
                 <span className="flex flex-wrap items-center gap-1.5">
                   <span>添加到这个计划产生的每个备份上。插入变量：</span>
-                  {NOTES_TEMPLATE_VARS.map((v) => (
+                  {notesTemplateVars(uidSupport === 'supported').map((v) => (
                     <button
                       key={v}
                       type="button"
@@ -302,7 +306,11 @@ export function JobEditDialog({ open, onOpenChange, jobId }: JobEditDialogProps)
             </FormField>
           </FormSection>
 
-          <FormSection collapsible title="通知" description={form.notificationMode === 'legacy-sendmail' ? 'sendmail' : '全局通知设置'}>
+          <FormSection
+            collapsible
+            title="通知"
+            description={form.notificationMode === 'legacy-sendmail' ? 'sendmail' : form.notificationMode === 'none' ? '不发送' : '全局通知设置'}
+          >
             <ChoiceCards
               aria-label="通知方式"
               value={form.notificationMode}
@@ -311,6 +319,10 @@ export function JobEditDialog({ open, onOpenChange, jobId }: JobEditDialogProps)
               options={[
                 { value: 'notification-system', label: '使用全局通知设置', description: '按数据中心的通知目标和匹配规则发送' },
                 { value: 'legacy-sendmail', label: '使用 sendmail 发邮件（旧版）', description: '直接发邮件到下面的地址' },
+                // pve-manager 9.2.27: silence one job without touching the global settings.
+                ...(noneSupport === 'supported' || form.notificationMode === 'none'
+                  ? [{ value: 'none' as const, label: '不发送通知', description: '只对这个备份计划生效，全局通知设置不变' }]
+                  : []),
               ]}
             />
             {form.notificationMode === 'legacy-sendmail' && (
