@@ -154,7 +154,7 @@ describe('forms', () => {
 
   it('next-id unique / enforce (pve-cluster 9.1.10) and the 1,000,000,000 upper bound', () => {
     // GET returns the parsed format: flags as 0/1 numbers.
-    const f = parseNextId({ lower: 1000, upper: 1_000_000_000, unique: 1, enforce: 1 })
+    const f = parseNextId({ lower: '1000', upper: '1000000000', unique: 1, enforce: 1 })
     expect(f).toEqual({ lower: 1000, upper: 1_000_000_000, unique: true, enforce: true })
     expect(validateNextId(f)).toEqual({})
     expect(validateNextId({ lower: undefined, upper: 1_000_000_001 }).upper).toBeDefined()
@@ -167,7 +167,7 @@ describe('forms', () => {
 
   it('token policy (DataCenterConfig token-policy, editor of pve-manager 9.2.31)', () => {
     // Parsed by GET /cluster/options: max-lifetime in seconds, flags as 0/1.
-    const raw = { 'require-expiry': 1, 'max-lifetime': 7_776_000, 'disallow-expiry-extension': 1, 'allow-extension-on-regenerate': 1, 'require-privilege-separation': 1 }
+    const raw = { 'require-expiry': 1, 'max-lifetime': '7776000', 'disallow-expiry-extension': 1, 'allow-extension-on-regenerate': 1, 'require-privilege-separation': 1 }
     const f = parseTokenPolicyForm(raw)
     expect(f).toMatchObject({ requireExpiry: true, maxDays: 90, disallowExtension: true, allowExtensionOnRegenerate: true, requirePrivsep: true, defaultToMax: false })
     // Untouched → the option is not resent.

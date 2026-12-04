@@ -189,7 +189,7 @@ describe('token policy (datacenter token-policy, PVE.dc.TokenEdit of 9.2.31)', (
 
   it('parses the option as GET /cluster/options returns it (object) or as a string', () => {
     expect(parseTokenPolicy(undefined)).toEqual(NO_TOKEN_POLICY)
-    expect(parseTokenPolicy({ 'require-expiry': 1, 'max-lifetime': 7776000, 'require-privilege-separation': 1, 'disallow-expiry-extension': 0 })).toEqual({
+    expect(parseTokenPolicy({ 'require-expiry': 1, 'max-lifetime': '7776000', 'require-privilege-separation': 1, 'disallow-expiry-extension': 0 })).toEqual({
       ...NO_TOKEN_POLICY,
       requireExpiry: true,
       maxLifetime: 7776000,
