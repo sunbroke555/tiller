@@ -9,6 +9,7 @@ import {
   FLAG_LABEL,
   MUTE_DURATIONS,
   defaultRelease,
+  releaseOfVersion,
   flagChanges,
   healthMuteParams,
   healthUnmuteParams,
@@ -135,6 +136,30 @@ describe('releases', () => {
       { release: 'umbrella', version: '21.2', available: 0 },
     ])
     expect(defaultRelease(undefined, noDefault)).toBe('tentacle')
+  })
+
+  it('9.2.35+: preselects the release the node marks as default (Umbrella is opt-in)', () => {
+    // GET /nodes/{node}/ceph/releases on PVE 9.3.1, new setup: Tentacle is the default.
+    const fresh = releaseOptions([
+      { release: 'squid', version: '19.2', available: 1, 'is-default': 0, unsupported: 0 },
+      { release: 'tentacle', version: '20.2', available: 1, 'is-default': 1, unsupported: 0 },
+      { release: 'umbrella', version: '21.2', available: 1, 'is-default': 0, unsupported: 0 },
+    ])
+    expect(defaultRelease(undefined, fresh, true)).toBe('tentacle')
+    // A node joining an Umbrella cluster: the node already marks umbrella.
+    const joining = releaseOptions([
+      { release: 'squid', version: '19.2', available: 1, 'is-default': 0 },
+      { release: 'tentacle', version: '20.2', available: 1, 'is-default': 0 },
+      { release: 'umbrella', version: '21.2', available: 1, 'is-default': 1 },
+    ])
+    expect(defaultRelease('20.2.1', joining, true)).toBe('umbrella')
+    expect(releaseOfVersion('21.2.0')).toBe('umbrella')
+    // No default (the cluster runs a release unknown to the node): the running one, else the newest stable.
+    const none = releaseOptions([
+      { release: 'tentacle', version: '20.2', available: 1 },
+      { release: 'umbrella', version: '21.2', available: 1, unsupported: 1 },
+    ])
+    expect(defaultRelease(undefined, none, true)).toBe('tentacle')
   })
 })
 

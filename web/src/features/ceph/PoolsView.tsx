@@ -293,7 +293,7 @@ function PoolDialog({
               />
             </FormField>
             <FormField label="最小副本数（min_size）" name="min_size" required>
-              <NumberInput value={form.minSize} onChange={(v) => set('minSize', v ?? 1)} min={1} max={7} stepper aria-label="最小副本数" />
+              <NumberInput value={form.minSize ?? undefined} onChange={(v) => set('minSize', v ?? null)} min={1} max={7} stepper aria-label="最小副本数" />
             </FormField>
           </FormRow>
           {warning && <Notice tone="warn">{warning}</Notice>}

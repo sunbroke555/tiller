@@ -291,6 +291,9 @@ describe('pool form', () => {
     expect(poolFormError({ ...f, name: 'a b' })).toMatch(/空格/)
     expect(poolFormError(f, ['e2e-pool'])).toMatch(/同名/)
     expect(poolFormError({ ...f, minSize: 4 })).toMatch(/min_size/)
+    // The edit form must not save an empty min_size (pve-manager 9.2.38 fixed it showing empty).
+    expect(poolFormError({ ...f, minSize: null })).toBe('请填写最小副本数（min_size）')
+    expect(minSizeWarning(3, null)).toBeNull()
   })
 
   it('builds create params', () => {
