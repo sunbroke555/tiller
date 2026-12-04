@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto'
 
 import { request, type Page } from '@playwright/test'
 
-import { env, expect, PveApi, test } from '../fixtures'
+import { expect, labApiUrl, PveApi, test } from '../fixtures'
 import { mockAccessApi } from './access-users.mocks'
 
 // Area access-users: users, groups, API tokens and TFA (/datacenter/users).
@@ -174,11 +174,14 @@ test.describe('users and tokens on the lab', { tag: '@lab' }, () => {
     await expect(secretDialog.getByTestId('token-id')).toHaveText(full)
     const secret = (await secretDialog.getByTestId('token-secret').textContent())!.trim()
     expect(secret).toMatch(/^[0-9a-f-]{36}$/)
-    // The secret works (no cookie: a fresh request context).
-    const anon = await request.newContext({ baseURL: env.baseURL })
-    const res = await anon.get('/api2/json/version', { headers: { Authorization: `PVEAPIToken=${full}=${secret}` } })
-    expect(res.status()).toBe(200)
-    await anon.dispose()
+    // Authenticate at the PVE that issued the secret. Tiller uses its own session cookie.
+    const anon = await request.newContext({ baseURL: labApiUrl(), ignoreHTTPSErrors: true })
+    try {
+      const res = await anon.get('/api2/json/access/permissions', { headers: { Authorization: `PVEAPIToken=${full}=${secret}` } })
+      expect(res.status()).toBe(200)
+    } finally {
+      await anon.dispose()
+    }
     await secretDialog.getByRole('button', { name: '我已保存' }).click()
 
     const row = page.locator(`[data-token="${full}"]`)

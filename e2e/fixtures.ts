@@ -150,6 +150,13 @@ function form(params?: Params): string {
   return out.toString()
 }
 
+/** Direct endpoint for checking credentials issued by the lab PVE. */
+export function labApiUrl(): string {
+  const url = process.env.PVE_LAB_URL
+  if (!url || new URL(url).hostname === '192.168.0.6') throw new Error('Refusing non-lab authentication')
+  return url
+}
+
 /** Direct PVE API access through the app server, for test setup/teardown. */
 export class PveApi {
   private verifiedLab = false
@@ -166,8 +173,7 @@ export class PveApi {
     if (user === env.user && baseURL === env.baseURL) return PveApi.forInstance(testConnection(baseURL).instance, baseURL)
     // Tests that explicitly verify a PVE user's password talk directly to the
     // lab. This is separate from Tiller's administrator authentication.
-    baseURL = process.env.PVE_LAB_URL ?? ''
-    if (!baseURL || new URL(baseURL).hostname === '192.168.0.6') throw new Error('Refusing non-lab authentication')
+    baseURL = labApiUrl()
     if (!password) throw new Error('缺少密码：先 source ~/.config/pve-web/lab.env（PVE_LAB_PASSWORD）')
     const anon = await request.newContext({ baseURL, ignoreHTTPSErrors: true })
     const res = await anon.post('/api2/json/access/ticket', {
