@@ -1135,6 +1135,11 @@ export function fabricNodeUpdateParams(before: SdnFabricNode, f: FabricNodeForm)
   }
   if (del.length) params.delete = del
   if (Object.keys(params).length === 0) return null
+  // PVE rebuilds an internal WireGuard node's interface list on every PUT.
+  // A peer or endpoint edit that omits it drops the interfaces (or fails peer validation).
+  if (protocol === 'wireguard' && f.role === 'internal' && arrays.interfaces?.length) {
+    params.interfaces = arrays.interfaces
+  }
   return { ...params, protocol, ...(before.digest ? { digest: before.digest } : {}) }
 }
 

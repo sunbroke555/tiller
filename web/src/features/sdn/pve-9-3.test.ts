@@ -243,6 +243,18 @@ describe('WireGuard fabric nodes', () => {
     expect(canonicalPropList(['b=2,a=1'])).toBe(canonicalPropList(['a=1,b=2']))
   })
 
+  it('includes the current interfaces when only the endpoint or peers change', () => {
+    const form = fabricNodeForm(node)
+    form.endpoint = '192.0.2.1'
+    expect(fabricNodeUpdateParams(node, form)?.interfaces).toHaveLength(2)
+    form.endpoint = ''
+    form.peers = form.peers.slice(1)
+    expect(fabricNodeUpdateParams(node, form)).toMatchObject({
+      interfaces: expect.arrayContaining([expect.stringContaining('mtu=1420')]),
+      peers: form.peers,
+    })
+  })
+
   it('MTU is kept and changed with the interface', () => {
     const f = fabricNodeForm(node)
     expect(f.interfaces[0]).toMatchObject({ mtu: '1420', extra: { public_key: 'K0=' } })

@@ -434,3 +434,30 @@ test.describe('SDN on phones', { tag: '@mobile' }, () => {
     expect(box!.width).toBeLessThanOrEqual(390)
   })
 })
+
+test('PVE 9.3 WireGuard endpoint edits preserve interfaces, MTU and keys', { tag: '@lab' }, async ({ page, pve, cleanup }) => {
+  const { version } = await pve.get<{ version: string }>('/version')
+  test.skip(version.localeCompare('9.2.34', 'en', { numeric: true }) < 0, 'Requires WireGuard interface MTU')
+  const release = await labLock('network')
+  cleanup.add(async () => release())
+  const id = 'e2ewgep'
+  const base = '/cluster/sdn/fabrics'
+  await pve.post(base + '/fabric', { id, protocol: 'wireguard', ip_prefix: '198.18.91.0/24' })
+  cleanup.add(() => pve.del(base + '/fabric/' + id))
+  const nodes = base + '/node/' + id
+  await pve.post(nodes, {
+    protocol: 'wireguard', role: 'internal', node_id: pve.node, ip: '198.18.91.1',
+    interfaces: 'name=wge2eep,listen_port=51991,mtu=1370',
+  })
+  const path = nodes + '/' + pve.node
+  cleanup.add(() => pve.del(path))
+  const before = await pve.get<{ interfaces: string[] }>(path)
+  expect(before.interfaces[0]).toContain('public_key=')
+  await page.goto('/datacenter/sdn/fabrics/' + id)
+  await rowMenu(page, page.getByTestId('sdn-fabric-node-row'), '编辑')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Endpoint' }).fill('192.0.2.91')
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect(dialog).toBeHidden()
+  expect(await pve.get(path)).toMatchObject({ endpoint: '192.0.2.91', interfaces: before.interfaces })
+})
