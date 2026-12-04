@@ -149,7 +149,7 @@ function DnsDialog({ open, onOpenChange, api: liveApi }: DialogProps) {
         label="DNS 服务器"
         name="nameserver"
         error={attempted ? nsError : undefined}
-        hint="多个地址用空格或逗号分隔，支持 IPv4 和 IPv6。"
+        hint="多个地址用逗号分隔（也可用空格），支持 IPv4 和 IPv6。"
       >
         <FieldInput
           value={form.nameserver}
