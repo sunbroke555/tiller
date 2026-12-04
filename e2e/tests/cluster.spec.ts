@@ -164,7 +164,12 @@ test.describe('cluster (lab cluster, read-only)', { tag: '@lab' }, () => {
   test('加入信息：地址、指纹和编码串', async ({ page, pve }) => {
     test.skip(!(await labCluster(pve)), '实验机不是集群（需要 lab-cluster.env）')
     const leaked = await guardWrites(page)
-    const join = await pve.get<{ preferred_node: string; totem: { cluster_name: string }; nodelist: { name: string; pve_addr: string; pve_fp: string }[] }>(
+    const join = await pve.get<{
+      preferred_node: string
+      totem: { cluster_name: string }
+      nodelist: { name: string; pve_addr: string; pve_fp: string }[]
+      'pve-version'?: string
+    }>(
       '/cluster/config/join',
     )
     const me = join.nodelist.find((n) => n.name === join.preferred_node)!
@@ -177,7 +182,10 @@ test.describe('cluster (lab cluster, read-only)', { tag: '@lab' }, () => {
     const encoded = await dialog.getByTestId('join-info-text').inputValue()
     const decoded = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'))
     expect(decoded).toMatchObject({ ipAddress: me.pve_addr, fingerprint: me.pve_fp, totem: { cluster_name: join.totem.cluster_name } })
-    expect(Object.keys(decoded)).toEqual(['ipAddress', 'fingerprint', 'peerLinks', 'ring_addr', 'totem'])
+    // pve-cluster 9.1.17+ reports the cluster's version, which the official UI appends as pveVersion.
+    const keys = ['ipAddress', 'fingerprint', 'peerLinks', 'ring_addr', 'totem', ...(join['pve-version'] ? ['pveVersion'] : [])]
+    expect(Object.keys(decoded)).toEqual(keys)
+    if (join['pve-version']) expect(decoded.pveVersion).toBe(join['pve-version'])
 
     // Another node's information: its own address.
     const other = join.nodelist.find((n) => n.name !== join.preferred_node)!
