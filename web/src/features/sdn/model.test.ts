@@ -290,7 +290,7 @@ describe('fabrics', () => {
     const f = fabricNodeForm(undefined)
     f.node_id = 'pvelab-c1'
     f.ip = '10.251.0.1'
-    f.interfaces = [{ name: 'ens19', ip: '10.252.0.1/31', ip6: '', hello_multiplier: '10', listen_port: '', mtu: '', extra: {} }]
+    f.interfaces = [{ name: 'ens19', ip: '10.252.0.1/31', ip6: '', hello_multiplier: '10', listen_port: '', mtu: '', network_type: '', extra: {} }]
     expect(validateFabricNode('openfabric', f, true)).toEqual({})
     expect(fabricNodeCreateParams('openfabric', f)).toEqual({
       node_id: 'pvelab-c1',
