@@ -58,6 +58,7 @@
 | `node-updates` | 更新与软件源 | 2 | `/nodes/:node/updates` | 5 | apt 刷新、可升级包列表、changelog、通过 Shell 升级、软件源启用/禁用/添加标准源。 |
 | `node-disks` | 磁盘管理 | 2 | `/nodes/:node/disks` | 8 | 磁盘列表、SMART、初始化 GPT、擦除、LVM / LVM-Thin / Directory / ZFS 创建与删除。 |
 | `storage-config` | 存储配置（数据中心 Storage） | 2 | `/datacenter/storage` | 4 | 存储定义的增删改（全部 15 种内置类型 + 第三方插件）及其扫描辅助（NFS/CIFS/iSCSI/NVMe-oF/LVM/ZFS/PBS）。 |
+| `san` | SAN、集群多路径与 NVMe over Fabrics | 2 | `/datacenter/san`、`/node/:node/san` | 7 | 数据中心 SAN 状态（各节点多路径设置、发起端名称/主机 NQN、各 LUN 在各节点的路径）、多路径条目与阵列覆盖设置、节点 LUN/iSCSI/NVMe-oF 视图、擦除 LUN、共享 LVM 向导（iSCSI / 光纤通道 / NVMe-oF）。pve-manager ≥ 9.2.36（NVMe-oF ≥ 9.2.38）。 |
 | `firewall` | 防火墙（数据中心 / 节点 / 客户机 / VNet） | 2 | `/datacenter/firewall` | 8 | 通用规则编辑器、选项、安全组、别名、IPSet、日志；同一组件复用于四个层级。 |
 | `replication` | 存储复制 | 2 | `/datacenter/replication` | 4 | 复制任务增删改、立即同步、状态与日志（数据中心/节点/客户机三处视图）。 |
 | `backup-jobs` | 备份任务（计划） | 2 | `/datacenter/backup` | 7 | 计划备份任务增删改、立即运行、任务详情（包含的卷）、未备份客户机、计划模拟器。 |
@@ -552,6 +553,27 @@
   - 用户操作：创建/克隆/恢复时建议 VMID。
   - API：`GET /cluster/nextid`
 
+### 2.19 SAN 与集群多路径（pve-manager ≥ 9.2.36）
+
+PVE 9.2.34 起加入，9.2.36（libpve-storage-perl 9.1.22）把端点移到 `/cluster/san`、`/nodes/{node}/san`，旧路径不保留；Tiller 只支持新路径，版本门控 `san`（pve-manager 9.2.36）、`nvmeof`（9.2.38）。低版本隐藏入口并提示升级。
+
+- **SAN 状态** · `san/dc-status` · P2
+  - 用户操作：各节点的多路径设置状态（正常 / 多路径不可用 / 无最新报告）、错误与应用失败消息、iSCSI 发起端名称（未安装 open-iscsi 时提示）、NVMe 主机 NQN、其他映射数、最近报告时间，一键复制全部发起端名称 / 主机 NQN；LUN 列表：名称/WWID、各节点状态分组（“可用/应有路径” 如 2/4，有问题时只列有问题的节点）、多路径管理方式、使用者、大小、各节点路径。
+  - API：`GET /cluster/san/status`
+  - 要点：Sys.Audit（/）或 Datastore.Allocate（/storage）。官方每 5 秒刷新。`iscsi-initiator-name` 只在安装了 open-iscsi 时返回（libpve-storage-perl ≥ 9.1.24）。
+- **多路径条目** · `san/multipath-entry` · P2
+  - 用户操作：为 LUN 添加 / 编辑 / 删除显式条目：WWID（从节点 LUN 列表选择没有条目或未托管的 LUN，或输入其他节点才能看到的完整 WWID）、别名、节点、所有路径失效时（queue 时提示排队 I/O 可能挂起客户机）、期望路径数。删除不移除已有映射。
+  - API：`GET /cluster/multipath/wwid`；`POST /cluster/multipath/wwid`；`GET /cluster/multipath/wwid/{wwid}`；`PUT /cluster/multipath/wwid/{wwid}`；`DELETE /cluster/multipath/wwid/{wwid}`
+  - 要点：读 Sys.Audit、写 Sys.Modify（/）。NVMe WWID（eui./uuid./nvme.）被拒绝。PUT 用 delete 清除设置、digest 防并发。
+- **多路径覆盖设置** · `san/multipath-overrides` · P2
+  - 用户操作：编辑所有节点 multipath.conf 的 devices / overrides / defaults / blacklist / blacklist_exceptions 段。
+  - API：`GET /cluster/multipath/overrides`；`PUT /cluster/multipath/overrides`
+  - 要点：不传 overrides 即清空；带 digest。
+- **共享 LVM 向导** · `san/shared-lvm-setup` · P2
+  - 用户操作：iSCSI：门户（建议已有存储的门户）→ 发现 target → 选节点并复制发起端名称 → 新建（content none、managed-multipath）或复用唯一的 iSCSI 存储 → 选无数据的 LUN → 卷组/快照卷链 → 确认 → 添加 base 为该 LUN 卷的共享 LVM 存储。NVMe-oF 同理（发现子系统、portals、主机 NQN）。光纤通道：选 FC LUN → 没有映射时添加多路径条目并等待映射 → 记录期望路径数 → 在扫描节点创建卷组 → 添加共享 LVM 存储。一个 ID 派生卷组名和 “ID-base” 连接存储；中途离开时删除向导新增且未改动、未被使用的连接存储；最后显示各节点的 LUN 状态。
+  - API：`GET /storage`；`POST /storage`；`DELETE /storage/{storage}`（digest）；`GET /nodes/{node}/scan/iscsi`；`GET /nodes/{node}/scan/nvmeof`；`GET /nodes/{node}/scan/lvm`；`GET /nodes/{node}/storage/{storage}/content`；`GET /nodes/{node}/san/luns`；`POST /nodes/{node}/disks/lvm`；`POST /cluster/multipath/wwid`；`PUT /cluster/multipath/wwid/{wwid}`；`GET /cluster/san/status`
+  - 要点：需要 Datastore.Allocate 与 Datastore.Audit/AllocateSpace（/storage），光纤通道另需 Sys.Modify（/）。LVM 存储参数 type=lvm、shared=1、content=images,rootdir、vgname、base、nodes、snapshot-as-volume-chain。`POST /nodes/{node}/disks/lvm` 的 device 可以是 SAN LUN / 多路径映射（libpve-storage-perl ≥ 9.1.19），add_storage 时会添加所有节点共享的存储；向导与官方一样不用 add_storage，单独添加存储以带上节点和快照设置。
+
 ## 3. 节点（Node）
 
 ### 3.1 Summary / Notes / 服务 / 系统日志
@@ -812,6 +834,20 @@
 - **节点下的 SDN Zone / Fabric 浏览** · `sdn-fabrics/node-sdn-browse` · P3
   - 用户操作：资源树中节点下的 Zone：VNet 内容、权限、网桥（端口/VLAN）、EVPN IP-VRF / MAC-VRF；Fabric：路由、邻居、接口。
   - API：`GET /nodes/{node}/sdn`；`GET /nodes/{node}/sdn/zones`；`GET /nodes/{node}/sdn/zones/{zone}`；`GET /nodes/{node}/sdn/zones/{zone}/content`；`GET /nodes/{node}/sdn/zones/{zone}/bridges`；`GET /nodes/{node}/sdn/zones/{zone}/ip-vrf`；`GET /nodes/{node}/sdn/vnets/{vnet}`；`GET /nodes/{node}/sdn/vnets/{vnet}/mac-vrf`；`GET /nodes/{node}/sdn/fabrics/{fabric}`；`GET /nodes/{node}/sdn/fabrics/{fabric}/routes`；`GET /nodes/{node}/sdn/fabrics/{fabric}/neighbors`；`GET /nodes/{node}/sdn/fabrics/{fabric}/interfaces`
+
+### 3.15 SAN（pve-manager ≥ 9.2.36）
+
+- **SAN LUN** · `san/node-luns` · P2
+  - 用户操作：节点的 SAN LUN：名称、状态（路径数，悬停/详情看可用与期望路径）、多路径管理方式、使用者（存储 / VM / 进程 / VG / 签名）、大小、传输、target/子系统、LUN 编号/NSID、厂商型号序列号、各路径（设备、状态、检查器、ANA、主机/目标 WWPN、地址）；FC LUN 无映射时“启用多路径”；擦除没有存储和进程使用的 LUN（确认没有其他主机——配置了第三方存储插件时还要确认没有插件——在使用，并输入可复制的 LUN ID）。
+  - API：`GET /nodes/{node}/san/luns`；`PUT /nodes/{node}/disks/wipedisk`
+  - 要点：Sys.Audit（节点）或 Datastore.Allocate（/storage）。擦除 disk 传 by-id 路径，仅 root@pam。第三方插件存储按 `GET /storage` 判断（含已禁用的）。
+- **iSCSI** · `san/node-iscsi` · P2
+  - 用户操作：发起端名称（可复制；open-iscsi 未安装时不显示残留名称）、按 target 分组的门户/会话（状态、会话 ID、存储）及各会话的 LUN 设备。
+  - API：`GET /nodes/{node}/san/iscsi/status`；`GET /nodes/{node}/san/iscsi/target`
+- **NVMe over Fabrics** · `san/node-nvmeof` · P2（pve-manager ≥ 9.2.38）
+  - 用户操作：主机 NQN（可复制）、nvme-cli 缺失或主机身份不可用的警告、控制器列表（子系统、传输、门户、状态、存储、命名空间数）；断开控制器。
+  - API：`GET /nodes/{node}/san/nvmeof/status`；`GET /nodes/{node}/san/nvmeof/controller`；`DELETE /nodes/{node}/san/nvmeof/controller/{controller}`
+  - 要点：断开需 Sys.Modify（/），带 subsysnqn 和 portal 防止控制器编号被复用；返回 UPID，若某个在用命名空间会失去最后一条可用路径，任务失败并显示原因。
 
 ## 4. QEMU 虚拟机
 

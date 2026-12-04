@@ -904,8 +904,8 @@ export function parseFabricInterface(s: string): FabricInterfaceForm {
 /** Interface property string with only the keys the protocol knows. */
 export function formatFabricInterface(protocol: FabricProtocol, i: FabricInterfaceForm): string {
   const parts = [`name=${i.name.trim()}`]
-  const add = (k: string, v: string) => {
-    if (v.trim()) parts.push(`${k}=${v.trim()}`)
+  const add = (k: string, v: string | undefined) => {
+    if (v?.trim()) parts.push(`${k}=${v.trim()}`)
   }
   if (protocol === 'openfabric' || protocol === 'ospf' || protocol === 'wireguard') add('ip', i.ip)
   if (protocol === 'openfabric' || protocol === 'wireguard') add('ip6', i.ip6)
