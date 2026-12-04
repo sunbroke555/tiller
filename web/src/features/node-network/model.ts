@@ -253,7 +253,13 @@ export interface IfaceForm {
   ovs_bridge: string
   ovs_options: string
   ovs_tag: number | undefined
+  /** VRF master ("" = none); PVE 9.2.34+. */
+  vrf: string
+  /** IPv4 forwarding: "" = interface default, "1" on, "0" off; PVE 9.2.34+. */
+  ip_forward: IpForward
 }
+
+export type IpForward = '' | '1' | '0'
 
 const flag = (v: unknown) => v === 1 || v === '1' || v === true
 const num = (v: unknown): number | undefined => {
@@ -297,7 +303,98 @@ export function formFromIface(type: EditableType, i?: NetworkIface, name = ''): 
     ovs_bridge: str(i?.ovs_bridge),
     ovs_options: str(i?.ovs_options),
     ovs_tag: num(i?.ovs_tag),
+    vrf: str(i?.vrf),
+    ip_forward: i?.['ip-forward'] === undefined || i['ip-forward'] === null ? '' : flag(i['ip-forward']) ? '1' : '0',
   }
+}
+
+// ------------------------------------------------------------------ VRF, IPv4 forwarding
+
+/**
+ * Which interface uses `name` as a Linux bridge port / bond slave / OVS bond
+ * member, and the type of that owner. Such members cannot be in a VRF.
+ */
+function memberOwner(name: string, ifaces: readonly NetworkIface[]): NetworkIface | undefined {
+  return ifaces.find((i) => i.iface !== name && (i.type === 'bridge' || i.type === 'bond' || i.type === 'OVSBond') && membersOf(i).includes(name))
+}
+
+/**
+ * Whether the VRF field applies: not on OVS ports and bonds, bridge ports or
+ * bond slaves (writing /etc/network/interfaces fails for them).
+ */
+export function vrfApplies(type: EditableType, name: string, ifaces: readonly NetworkIface[]): boolean {
+  if (type === 'OVSPort' || type === 'OVSBond') return false
+  return !memberOwner(name.trim(), ifaces)
+}
+
+/** Whether IPv4 forwarding applies: not on OVS ports and bonds, nor on Linux bridge ports. */
+export function ipForwardApplies(type: EditableType, name: string, ifaces: readonly NetworkIface[]): boolean {
+  if (type === 'OVSPort' || type === 'OVSBond') return false
+  return !ifaces.some((i) => i.type === 'bridge' && i.iface !== name.trim() && membersOf(i).includes(name.trim()))
+}
+
+/** Why the VRF cannot be set on this interface (for a hint), or null. */
+export function vrfBlockedReason(type: EditableType, name: string, ifaces: readonly NetworkIface[]): string | null {
+  if (type === 'OVSPort' || type === 'OVSBond') return 'OVS 端口和 OVS Bond 不能加入 VRF'
+  const owner = memberOwner(name.trim(), ifaces)
+  if (!owner) return null
+  return owner.type === 'bridge' ? `是网桥 ${owner.iface} 的端口，不能加入 VRF` : `是 ${owner.iface} 的成员网卡，不能加入 VRF`
+}
+
+/** Linux VRF interface name rule (pattern of the API, max 15). */
+export function validateVrf(v: string): string | null {
+  const t = v.trim()
+  if (!t) return null
+  if (t.length > 15) return '最多 15 个字符'
+  return /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(t) ? null : '只能包含字母、数字、_、. 和 -，不能以 . 或 - 开头'
+}
+
+/** VRFs offered in the picker: simple zones with a dedicated VRF that apply to this node. */
+export function vrfZoneOptions(
+  zones: readonly { zone: string; type?: string; nodes?: string; 'dedicated-vrf'?: unknown; vrf?: string }[],
+  node: string,
+): { value: string; label: string }[] {
+  return zones
+    .filter((z) => z.type === 'simple' && flag(z['dedicated-vrf']))
+    .filter((z) => !z.nodes || z.nodes.split(/[\s,;]+/).includes(node))
+    .map((z) => {
+      const vrf = z.vrf ?? `vrf_${z.zone}`
+      return { value: vrf, label: vrf, zone: z.zone }
+    })
+    .sort((a, b) => a.value.localeCompare(b.value))
+    .map(({ value, zone }) => ({ value, label: `${value}（Zone ${zone}）` }))
+}
+
+/**
+ * IPv4 forwarding suggestion when the user changes the VRF (like the
+ * official NetworkEdit): a VRF newly chosen while forwarding is left at its
+ * default turns forwarding on; undoing the VRF change withdraws the
+ * suggestion. A deliberate choice of the user (`chosen`) is never changed.
+ */
+export function suggestIpForward(
+  state: { ip_forward: IpForward; suggested: boolean; chosen: boolean },
+  nextVrf: string,
+  originalVrf: string,
+): { ip_forward: IpForward; suggested: boolean } {
+  if (state.chosen) return { ip_forward: state.ip_forward, suggested: state.suggested }
+  const hasVrf = nextVrf.trim() !== ''
+  const dirty = nextVrf.trim() !== originalVrf.trim()
+  if (hasVrf && dirty && state.ip_forward === '') return { ip_forward: '1', suggested: true }
+  if (state.suggested && (!hasVrf || !dirty)) return { ip_forward: '', suggested: false }
+  return { ip_forward: state.ip_forward, suggested: state.suggested }
+}
+
+/**
+ * Interface that already holds the default gateway (`key`) in the same VRF,
+ * or undefined. PVE allows one default gateway per VRF.
+ */
+export function gatewayConflict(
+  ifaces: readonly NetworkIface[],
+  self: string,
+  vrf: string,
+  key: 'gateway' | 'gateway6',
+): string | undefined {
+  return ifaces.find((i) => i.iface !== self && (i.vrf ?? '') === vrf.trim() && !!i[key])?.iface
 }
 
 /** Which VLAN fields the dialog shows as editable for this name. */
@@ -312,8 +409,38 @@ export function vlanFieldState(name: string): { rawDevice: 'name' | 'input'; id:
 
 export type FormErrors = Partial<Record<keyof IfaceForm | 'vlan-id' | 'vlan-raw-device' | 'bond-primary', string>>
 
+/** Mako template tags, which ifupdown2 renders when python3-mako is installed. */
+const TEMPLATE_TAG_RE = /<%|\$\{/
+
+/** Keys whose values must stay on one line of /etc/network/interfaces (all but the comment). */
+const SINGLE_LINE_KEYS = [
+  'iface',
+  'cidr',
+  'gateway',
+  'cidr6',
+  'gateway6',
+  'bridge_ports',
+  'bridge_vids',
+  'slaves',
+  'bond_primary',
+  'vlan_raw_device',
+  'ovs_ports',
+  'ovs_bonds',
+  'ovs_options',
+  'vrf',
+] as const satisfies readonly (keyof IfaceForm)[]
+
+export interface ValidateOptions {
+  create: boolean
+  existing: ReadonlySet<string>
+  /** All interfaces of the node: enables the per-VRF duplicate gateway check. */
+  ifaces?: readonly NetworkIface[]
+  /** The VRF field is shown (PVE 9.2.34+ and allowed for this interface). */
+  vrf?: boolean
+}
+
 /** Client-side checks; the API checks again (duplicate ports and gateways, IPv6 types). */
-export function validateForm(f: IfaceForm, opts: { create: boolean; existing: ReadonlySet<string> }): FormErrors {
+export function validateForm(f: IfaceForm, opts: ValidateOptions): FormErrors {
   const e: FormErrors = {}
   if (opts.create) {
     const n = validateName(f.type, f.iface, opts.existing)
@@ -331,6 +458,26 @@ export function validateForm(f: IfaceForm, opts: { create: boolean; existing: Re
     }
     if (f.gateway6.trim() && !isIPv6(f.gateway6.trim())) e.gateway6 = '格式示例：2001:db8::1'
   }
+  if (hasAddresses(f.type) && opts.ifaces) {
+    const self = f.iface.trim()
+    const vrf = opts.vrf ? f.vrf : ((opts.ifaces.find((i) => i.iface === self)?.vrf as string | undefined) ?? '')
+    const where = vrf.trim() ? `VRF ${vrf.trim()} 里` : ''
+    if (!e.gateway && f.gateway.trim()) {
+      const other = gatewayConflict(opts.ifaces, self, vrf, 'gateway')
+      if (other) e.gateway = `${where}默认网关已设置在 ${other} 上`
+    }
+    if (!e.gateway6 && f.gateway6.trim()) {
+      const other = gatewayConflict(opts.ifaces, self, vrf, 'gateway6')
+      if (other) e.gateway6 = `${where}IPv6 默认网关已设置在 ${other} 上`
+    }
+  }
+  if (opts.vrf && !e.vrf) {
+    const v = validateVrf(f.vrf)
+    if (v) e.vrf = v
+  }
+  if (TEMPLATE_TAG_RE.test(f.comments)) e.comments = '不能包含 <% 或 ${'
+  if (!e.ovs_options && TEMPLATE_TAG_RE.test(f.ovs_options)) e.ovs_options = '不能包含 <% 或 ${'
+  if (!e.ovs_options && f.ovs_options.length > 1024) e.ovs_options = '最多 1024 个字符'
   if (f.mtu !== undefined && (f.mtu < 1280 || f.mtu > 65520)) e.mtu = 'MTU 应在 1280–65520 之间'
   if (f.type === 'bridge' && f.bridge_vlan_aware && f.bridge_vids.trim()) {
     const v = validateVids(f.bridge_vids)
@@ -347,6 +494,8 @@ export function validateForm(f: IfaceForm, opts: { create: boolean; existing: Re
     if (opts.create && !f.ovs_bridge) e.ovs_bridge = '请选择 OVS 网桥'
     if (f.ovs_tag !== undefined && (f.ovs_tag < 1 || f.ovs_tag > 4094)) e.ovs_tag = 'VLAN 标签应在 1–4094 之间'
   }
+  // Every value is one line of /etc/network/interfaces; a line break would inject lines.
+  for (const k of SINGLE_LINE_KEYS) if (/[\r\n]/.test(f[k])) e[k] = '不能包含换行'
   return e
 }
 
@@ -357,7 +506,12 @@ export function validateForm(f: IfaceForm, opts: { create: boolean; existing: Re
  * into `delete`, fields that no longer apply (hash policy outside
  * balance-xor/802.3ad, VIDs without VLAN awareness …) are dropped.
  */
-export function formToParams(f: IfaceForm, original?: NetworkIface): Params {
+export function formToParams(
+  f: IfaceForm,
+  original?: NetworkIface,
+  /** Fields to manage (PVE 9.2.34+ and allowed for this interface); others are left alone. */
+  opts: { vrf?: boolean; ipForward?: boolean } = {},
+): Params {
   const create = !original
   const out: Params = { type: f.type }
   const del: string[] = []
@@ -424,6 +578,12 @@ export function formToParams(f: IfaceForm, original?: NetworkIface): Params {
     }
     case 'eth':
       break
+  }
+
+  if (opts.vrf) set('vrf', f.vrf.trim(), o.vrf)
+  if (opts.ipForward) {
+    if (f.ip_forward) out['ip-forward'] = f.ip_forward === '1' ? 1 : 0
+    else if (!create && o['ip-forward'] !== undefined && o['ip-forward'] !== null) del.push('ip-forward')
   }
 
   set('mtu', f.mtu, o.mtu)

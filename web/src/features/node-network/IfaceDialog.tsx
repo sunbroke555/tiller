@@ -1,6 +1,8 @@
 import { useMemo, useState, type ReactNode } from 'react'
 
-import { createIface, updateIface, type NetworkIface } from '@/api/node-network'
+import { createIface, updateIface, useNetworkIface, type NetworkIface } from '@/api/node-network'
+import { usePveFeature } from '@/api/pve-features'
+import { useSdnVrfZones } from '@/api/sdn'
 import {
   FieldInput,
   FormDialog,
@@ -26,15 +28,21 @@ import {
   formToParams,
   hasAddresses,
   hasAutostart,
+  ipForwardApplies,
   portOwners,
   splitList,
+  suggestIpForward,
   toggleInList,
   typeLabel,
   validateForm,
   vlanFieldState,
+  vrfApplies,
+  vrfBlockedReason,
+  vrfZoneOptions,
   type EditableType,
   type FormErrors,
   type IfaceForm,
+  type IpForward,
 } from './model'
 import { networkInvalidate } from './shared'
 
@@ -47,7 +55,25 @@ export interface IfaceDialogTarget {
 }
 
 /** Errors that only exist for typed values: shown while typing, before the first submit. */
-const FORMAT_KEYS = new Set<keyof IfaceForm>(['iface', 'cidr', 'gateway', 'cidr6', 'gateway6', 'bridge_vids', 'mtu', 'vlan_id', 'ovs_tag'])
+const FORMAT_KEYS = new Set<keyof IfaceForm>([
+  'iface',
+  'cidr',
+  'gateway',
+  'cidr6',
+  'gateway6',
+  'bridge_vids',
+  'mtu',
+  'vlan_id',
+  'ovs_tag',
+  'vrf',
+  'comments',
+  'ovs_options',
+])
+
+const IP_FORWARD_OPTIONS: SelectOption[] = [
+  { value: '1', label: '开启' },
+  { value: '0', label: '关闭' },
+]
 
 /** Create / edit dialog for every interface type the official UI edits. */
 export function IfaceDialog({
@@ -66,17 +92,31 @@ export function IfaceDialog({
   const [form, setForm] = useState<IfaceForm | null>(null)
   const [attempted, setAttempted] = useState(false)
   const [lastOpen, setLastOpen] = useState(false)
+  // IPv4 forwarding suggested for a newly chosen VRF / picked by the user.
+  const [ipf, setIpf] = useState({ suggested: false, chosen: false })
   if (open !== lastOpen) {
     setLastOpen(open)
     if (open && target) {
       setForm(formFromIface(target.type, target.iface, target.name))
       setAttempted(false)
+      setIpf({ suggested: false, chosen: false })
     }
   }
 
   const create = !target?.iface
+  const vrfSupport = usePveFeature('networkVrf', node)
+  const vrfFeature = vrfSupport === 'supported'
+  const config = useNetworkIface(node, target?.iface?.iface, { enabled: open && !create && vrfFeature })
+  const originalVrf = target?.iface?.vrf ?? ''
+  // A fabric interface gets its VRF from the fabric: an existing one can only be removed.
+  const readonlyFlag: unknown = config.data?.['vrf-readonly']
+  const vrfReadonly = readonlyFlag === 1 || readonlyFlag === '1' || readonlyFlag === true
+  const name = target?.iface?.iface ?? form?.iface ?? ''
+  const vrfOn = !!target && vrfFeature && vrfApplies(target.type, name, ifaces) && !(vrfReadonly && !originalVrf)
+  const ipfOn = !!target && vrfFeature && ipForwardApplies(target.type, name, ifaces)
+  const vrfZones = useSdnVrfZones({ enabled: open && vrfOn })
   const existing = useMemo(() => new Set(ifaces.map((i) => i.iface)), [ifaces])
-  const errors: FormErrors = form ? validateForm(form, { create, existing }) : {}
+  const errors: FormErrors = form ? validateForm(form, { create, existing, ifaces, vrf: vrfOn }) : {}
   const shown = (k: keyof IfaceForm): string | undefined => {
     const e = errors[k]
     if (!e || !form) return undefined
@@ -88,7 +128,15 @@ export function IfaceDialog({
   if (!target || !form) return null
   const f = form
   const update = (patch: Partial<IfaceForm>) => setForm((s) => (s ? { ...s, ...patch } : s))
+  const setVrf = (vrf: string) => {
+    const next = ipfOn ? suggestIpForward({ ip_forward: f.ip_forward, ...ipf }, vrf, originalVrf) : { ip_forward: f.ip_forward, suggested: false }
+    update({ vrf, ip_forward: next.ip_forward })
+    setIpf((s) => ({ ...s, suggested: next.suggested }))
+  }
+  const vrfDirty = f.vrf.trim() !== originalVrf.trim()
+  const gatewayHint = vrfOn && vrfDirty && !!f.vrf.trim() && !!(f.gateway.trim() || f.gateway6.trim())
   const type = target.type
+  const blocked = vrfFeature ? vrfBlockedReason(type, name, ifaces) : null
   const title = create ? `创建 ${typeLabel(type)}` : `编辑 ${typeLabel(type)} ${target.iface!.iface}`
 
   async function submit() {
@@ -96,7 +144,7 @@ export function IfaceDialog({
       setAttempted(true)
       throw new Error('请先修正标出的字段')
     }
-    const params = formToParams(f, target!.iface)
+    const params = formToParams(f, target!.iface, { vrf: vrfOn, ipForward: ipfOn })
     const name = create ? f.iface.trim() : target!.iface!.iface
     await runTask(create ? createIface(node, params) : updateIface(node, name, params), {
       title: `${create ? '创建' : '修改'}${typeLabel(type)} ${name}`,
@@ -199,6 +247,70 @@ export function IfaceDialog({
         </FormSection>
       )}
 
+      {(vrfOn || ipfOn || (vrfFeature && (vrfReadonly || blocked) && !originalVrf)) && (
+        <FormSection title="路由">
+          <FormRow>
+            {vrfOn ? (
+              <FormField
+                label="VRF"
+                name="vrf"
+                error={shown('vrf')}
+                hint={vrfReadonly ? '这是 SDN Fabric 的接口，VRF 由 Fabric 决定，这里只能清除' : '留空 = 默认路由表；可选 Zone 的专用 VRF'}
+              >
+                <div className="grid gap-2">
+                  <FieldInput
+                    value={f.vrf}
+                    onChange={(e) => setVrf(e.target.value)}
+                    placeholder="不加入 VRF"
+                    maxLength={15}
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    className="font-mono"
+                  />
+                  {!vrfReadonly && (
+                    <QuickPick
+                      label="选择 VRF"
+                      items={vrfZoneOptions(vrfZones.data ?? [], node).map((o) => o.value)}
+                      selected={f.vrf}
+                      onPick={(v) => setVrf(f.vrf === v ? '' : v)}
+                    />
+                  )}
+                </div>
+              </FormField>
+            ) : (
+              vrfFeature && (
+                <FormField label="VRF">
+                  <ReadOnlyValue className="font-sans">{vrfReadonly ? '由 SDN Fabric 决定' : (blocked ?? '不适用')}</ReadOnlyValue>
+                </FormField>
+              )
+            )}
+            {ipfOn && (
+              <FormField
+                label="IPv4 转发"
+                name="ip-forward"
+                hint={ipf.suggested ? '已按所选 VRF 建议开启：接收路由流量的上联接口需要转发' : '接收路由流量的接口（如 Zone VRF 的上联）需要开启'}
+              >
+                <SelectField
+                  value={f.ip_forward || undefined}
+                  onValueChange={(v) => {
+                    update({ ip_forward: (v ?? '') as IpForward })
+                    setIpf({ suggested: false, chosen: true })
+                  }}
+                  options={IP_FORWARD_OPTIONS}
+                  emptyOption="默认"
+                  aria-label="IPv4 转发"
+                />
+              </FormField>
+            )}
+          </FormRow>
+          {gatewayHint && (
+            <p className="text-xs text-warning-strong" role="note">
+              这个接口的网关只在 VRF 里生效。把管理或集群流量用的接口移进 VRF 可能导致节点无法访问。
+            </p>
+          )}
+        </FormSection>
+      )}
+
       <FormSection>
         {hasAutostart(type) && (
           <SwitchField
@@ -208,7 +320,7 @@ export function IfaceDialog({
             onCheckedChange={(autostart) => update({ autostart })}
           />
         )}
-        <FormField label="注释" name="comments">
+        <FormField label="注释" name="comments" error={shown('comments')}>
           <FieldInput value={f.comments} onChange={(e) => update({ comments: e.target.value })} placeholder="可选" />
         </FormField>
       </FormSection>
@@ -468,9 +580,9 @@ function TypeFields(props: TypeFieldsProps) {
   }
 }
 
-function OvsOptions({ form: f, update }: TypeFieldsProps) {
+function OvsOptions({ form: f, update, shown }: TypeFieldsProps) {
   return (
-    <FormField label="OVS 选项" name="ovs_options" hint="写入 ovs_options，如 tag=10 vlan_mode=native-untagged">
+    <FormField label="OVS 选项" name="ovs_options" error={shown('ovs_options')} hint="写入 ovs_options，如 tag=10 vlan_mode=native-untagged">
       <FieldInput
         value={f.ovs_options}
         onChange={(e) => update({ ovs_options: e.target.value })}

@@ -7,7 +7,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 
-import { del, p, post, put, requestEnvelope, type Params } from './client'
+import { del, get, p, post, put, requestEnvelope, type Params } from './client'
 import { queryKeys } from './queries'
 import type { NodeNetworkInterface, PveBool } from './types'
 
@@ -37,6 +37,18 @@ export interface NetworkIface extends NodeNetworkInterface {
   ovs_tag?: string | number
   /** Alternative names (udev altnames such as enp0s19, enx<MAC>). */
   altnames?: string[]
+  /** VRF master interface (PVE 9.2.34+, gate networkVrf), e.g. vrf_<zone>. */
+  vrf?: string
+  /** IPv4 forwarding: 1 on, 0 off, unset = interface default (PVE 9.2.34+). */
+  'ip-forward'?: PveBool | number
+  /** Kernel link type, e.g. "wireguard" for a WireGuard interface. */
+  'link-type'?: string
+}
+
+/** GET /nodes/{node}/network/{iface}: one interface plus `vrf-readonly`. */
+export interface NetworkIfaceConfig extends NetworkIface {
+  /** Part of an SDN fabric: an existing VRF can be removed, none can be set (PVE 9.2.34+). */
+  'vrf-readonly'?: PveBool | number
 }
 
 export interface NodeNetworkConfig {
@@ -50,6 +62,8 @@ export interface NodeNetworkConfig {
 export const networkKeys = {
   /** Interface list plus pending diff of one node. */
   config: (node: string) => [...queryKeys.node(node), 'network'] as const,
+  /** One interface (GET /nodes/{node}/network/{iface}). */
+  iface: (node: string, iface: string) => [...queryKeys.node(node), 'network', 'iface', iface] as const,
 }
 
 // ------------------------------------------------------------------ queries
@@ -69,6 +83,17 @@ export function useNodeNetwork(node: string) {
     },
     staleTime: 10_000,
     refetchInterval: 30_000,
+  })
+}
+
+/** One interface as the edit dialog loads it (only `vrf-readonly` is not in the list). */
+export function useNetworkIface(node: string, iface: string | undefined, opts: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: networkKeys.iface(node, iface ?? ''),
+    queryFn: ({ signal }) => get<NetworkIfaceConfig>(p`/nodes/${node}/network/${iface ?? ''}`, undefined, { signal }),
+    enabled: !!iface && (opts.enabled ?? true),
+    staleTime: 0,
+    retry: false,
   })
 }
 

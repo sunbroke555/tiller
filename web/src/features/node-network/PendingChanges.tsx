@@ -183,7 +183,7 @@ function ApplyDialog({
       dismissible={!busy}
       size="lg"
       title="应用网络配置？"
-      description={`在 ${node} 上用 interfaces.new 替换当前配置并执行 ifreload -a。`}
+      description={`在 ${node} 上用 interfaces.new 替换当前配置并执行 ifreload -a。有警告（如 Zone VRF 的 conntrack 隔离）时任务以“警告”结束，详情在任务日志里。`}
       bodyClassName="grid gap-4"
       footer={
         <>
