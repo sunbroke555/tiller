@@ -3,17 +3,18 @@
 
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
-import { ChevronDown, Ellipsis, ListMinus, Monitor, Pencil, Plus, Database, Trash2 } from 'lucide-react'
+import { ChevronDown, Ellipsis, ListMinus, Monitor, Network, Pencil, Plus, Database, Trash2 } from 'lucide-react'
 
 import { usePermissions } from '@/api/permissions'
+import { usePveFeature } from '@/api/pve-features'
 import type { PoolInfo } from '@/api/shell'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
 import { AclView, canModifyAcl } from './AclView'
-import { AddGuestsDialog, AddStorageDialog, DeletePoolDialog, PoolEditDialog, RemoveMembersDialog } from './PoolDialogs'
+import { AddGuestsDialog, AddStorageDialog, AddVnetDialog, DeletePoolDialog, PoolEditDialog, RemoveMembersDialog } from './PoolDialogs'
 
-type Dialog = 'guests' | 'storage' | 'remove' | 'edit' | 'delete' | null
+type Dialog = 'guests' | 'storage' | 'vnet' | 'remove' | 'edit' | 'delete' | null
 
 /** Header buttons of the pool page; nothing when the user may not change the pool. */
 export function PoolManageActions({ pool }: { pool: PoolInfo }) {
@@ -21,6 +22,8 @@ export function PoolManageActions({ pool }: { pool: PoolInfo }) {
   const navigate = useNavigate()
   const [dialog, setDialog] = useState<Dialog>(null)
   const [last, setLast] = useState<Dialog>(null)
+  // Every node must run 9.2.34+ (the API checks the cluster minimum); the gate reads one node.
+  const vnets = usePveFeature('poolNetworkMembers') === 'supported'
   if (dialog && dialog !== last) setLast(dialog)
   const close = (o: boolean) => {
     if (!o) setDialog((d) => (d === last ? null : d))
@@ -47,6 +50,12 @@ export function PoolManageActions({ pool }: { pool: PoolInfo }) {
             <Database />
             存储
           </DropdownMenuItem>
+          {vnets && (
+            <DropdownMenuItem onSelect={() => setDialog('vnet')}>
+              <Network />
+              VNet
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <DropdownMenu modal={false}>
@@ -74,6 +83,7 @@ export function PoolManageActions({ pool }: { pool: PoolInfo }) {
 
       {last === 'guests' && <AddGuestsDialog open={dialog === last} onOpenChange={close} poolid={pool.poolid} />}
       {last === 'storage' && <AddStorageDialog open={dialog === last} onOpenChange={close} poolid={pool.poolid} members={members} />}
+      {last === 'vnet' && <AddVnetDialog open={dialog === last} onOpenChange={close} poolid={pool.poolid} members={members} />}
       {last === 'remove' && <RemoveMembersDialog open={dialog === last} onOpenChange={close} poolid={pool.poolid} members={members} />}
       {last === 'edit' && <PoolEditDialog open={dialog === last} onOpenChange={close} poolid={pool.poolid} comment={pool.comment} />}
       {last === 'delete' && (

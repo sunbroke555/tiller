@@ -18,6 +18,10 @@ import {
   poolCommentParams,
   poolIdError,
   poolMembersParams,
+  parseVnetMember,
+  describeVnetScope,
+  vnetMemberValue,
+  vnetTagError,
   realmParams,
   realmToForm,
   roleIdError,
@@ -290,6 +294,30 @@ describe('pools', () => {
     expect(poolMembersParams('p', { storage: ['local'] }, 'add')).toEqual({ poolid: 'p', storage: 'local' })
     expect(poolMembersParams('p', { vms: [100] }, 'remove')).toEqual({ poolid: 'p', vms: '100', delete: 1 })
     expect(poolCommentParams('p', 'a', ' a ')).toBeNull()
+    expect(poolMembersParams('p', { network: ['vnet/z1/v1', 'vnet/z1/v2/*'] }, 'remove')).toEqual({ poolid: 'p', network: 'vnet/z1/v1,vnet/z1/v2/*', delete: 1 })
     expect(poolCommentParams('p', 'a', '')).toEqual({ poolid: 'p', comment: '' })
+  })
+})
+
+describe('pool VNet members (API2/Pool.pm, pve-manager 9.2.34)', () => {
+  it('builds the network value for no tag, one tag and all tags', () => {
+    expect(vnetMemberValue('z1', 'v1', 'untagged')).toBe('vnet/z1/v1')
+    expect(vnetMemberValue('z1', 'v1', 'tag', 20)).toBe('vnet/z1/v1/20')
+    expect(vnetMemberValue('z1', 'v1', 'all')).toBe('vnet/z1/v1/*')
+    expect(poolMembersParams('p', { network: [vnetMemberValue('z1', 'v1', 'tag', 20)] }, 'add')).toEqual({ poolid: 'p', network: 'vnet/z1/v1/20' })
+    expect(vnetTagError('tag', undefined)).toBeDefined()
+    expect(vnetTagError('tag', 4095)).toBe('范围 1–4094')
+    expect(vnetTagError('tag', 1)).toBeUndefined()
+    expect(vnetTagError('all', undefined)).toBeUndefined()
+  })
+
+  it('reads the members the pool index returns', () => {
+    // GET /pools?poolid=p member: { type: 'network', 'network-type': 'vnet', id: 'network/vnet/z1/v1/20', network: 'vnet/z1/v1/20', text: 'v1.20 (z1)' }
+    expect(parseVnetMember('vnet/z1/v1/20')).toEqual({ zone: 'z1', vnet: 'v1', scope: 'tag', tag: 20 })
+    expect(parseVnetMember('vnet/z1/v1/*')).toEqual({ zone: 'z1', vnet: 'v1', scope: 'all' })
+    expect(parseVnetMember('vnet/z1/v1')).toEqual({ zone: 'z1', vnet: 'v1', scope: 'untagged' })
+    expect(parseVnetMember('other/x')).toBeNull()
+    expect(describeVnetScope(parseVnetMember('vnet/z1/v1/*')!)).toBe('所有 VLAN 标签')
+    expect(describeVnetScope(parseVnetMember('vnet/z1/v1/7')!)).toBe('VLAN 7')
   })
 })
