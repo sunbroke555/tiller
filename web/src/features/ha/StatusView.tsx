@@ -9,6 +9,7 @@ import {
   Cog,
   Ellipsis,
   Link2,
+  Loader2,
   Pencil,
   Play,
   Plus,
@@ -23,6 +24,7 @@ import {
   Ban,
 } from 'lucide-react'
 
+import { usePveFeature } from '@/api/pve-features'
 import { useClusterResources } from '@/api/queries'
 import { armHa, disarmHa, haKeys, updateHaResource, useCrsOptions, useHaManagerStatus, useHaResources, useHaStatus } from '@/api/ha'
 import { isGuest, type GuestResource } from '@/api/types'
@@ -48,6 +50,7 @@ import { guestName, guestPath, nodePath } from '@/lib/resources'
 import { cn } from '@/lib/utils'
 
 import { CrsDialog } from './CrsDialog'
+import { MaintenanceDialog } from './MaintenanceDialog'
 import { ARMED_LABEL, REQUEST_STATES, describeCrs, parseHaStatus, requestStateLabel, serviceRows, type LrmState, type ServiceRow } from './logic'
 import { MoveDialog, RemoveResourceDialog, ResourceDialog } from './ResourceDialogs'
 import { CardHeader, Chip, Fact, Notice, TONE_TEXT, useHaAccess } from './ui'
@@ -62,6 +65,7 @@ type Dialog =
   | { kind: 'crs' }
   | { kind: 'arm' }
   | { kind: 'disarm'; mode: 'freeze' | 'ignore' }
+  | { kind: 'maintenance'; node: string }
   | null
 
 const STATE_ICON: Record<RequestState, typeof Play> = { started: Play, stopped: Square, disabled: Ban, ignored: EyeOff }
@@ -73,6 +77,9 @@ export function StatusView() {
   const crs = useCrsOptions()
   const resources = useClusterResources()
   const access = useHaAccess()
+  // PUT /nodes/{node}/maintenance needs pve-manager 9.2.33 and Sys.Modify on /.
+  const maintenanceApi = usePveFeature('nodeMaintenance') === 'supported'
+  const canMaintain = maintenanceApi && access.canCrs
   const [dialog, setDialog] = useState<Dialog>(null)
   // Keep the last dialog mounted while it animates out.
   const [shown, setShown] = useState<Dialog>(null)
@@ -127,7 +134,14 @@ export function StatusView() {
           )}
           {maintenance.length > 0 && (
             <Notice title={`节点 ${maintenance.map((m) => m.node).join('、')} 处于维护模式`}>
-              维护模式的节点不运行 HA 资源，其上的资源已迁到其他节点；用 <code className="font-mono text-xs">ha-manager crm-command node-maintenance disable</code> 结束维护。
+              维护模式的节点不运行 HA 资源，其上的资源已迁到其他节点；
+              {maintenanceApi ? (
+                '点下方节点旁的「维护」按钮结束维护。'
+              ) : (
+                <>
+                  用 <code className="font-mono text-xs">ha-manager crm-command node-maintenance disable</code> 结束维护。
+                </>
+              )}
             </Notice>
           )}
         </>
@@ -234,7 +248,12 @@ export function StatusView() {
                 <h3 className="mb-2 text-xs font-medium text-muted-foreground">各节点 LRM</h3>
                 <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3" aria-label="各节点 LRM">
                   {overview.lrms.map((l) => (
-                    <LrmItem key={l.node} lrm={l} master={overview.master === l.node} />
+                    <LrmItem
+                      key={l.node}
+                      lrm={l}
+                      master={overview.master === l.node}
+                      onMaintenance={canMaintain ? () => setDialog({ kind: 'maintenance', node: l.node }) : undefined}
+                    />
                   ))}
                 </ul>
               </div>
@@ -333,6 +352,7 @@ export function StatusView() {
         />
       )}
       {shown?.kind === 'crs' && <CrsDialog open={isOpen} onOpenChange={close} />}
+      {shown?.kind === 'maintenance' && <MaintenanceDialog node={shown.node} open={isOpen} onOpenChange={close} />}
       {shown?.kind === 'arm' && (
         <ConfirmDialog
           open={isOpen}
@@ -376,7 +396,7 @@ function countSummary(rows: ServiceRow[]): string {
 
 // ------------------------------------------------------------------- LRM
 
-function LrmItem({ lrm, master }: { lrm: LrmState; master: boolean }) {
+function LrmItem({ lrm, master, onMaintenance }: { lrm: LrmState; master: boolean; onMaintenance?: (() => void) | undefined }) {
   return (
     <li
       className="flex min-w-0 items-center gap-3 rounded-xl bg-foreground/[0.03] px-3 py-2.5 ring-1 ring-border/60 ring-inset paper:bg-secondary/50"
@@ -398,11 +418,24 @@ function LrmItem({ lrm, master }: { lrm: LrmState; master: boolean }) {
         <div className="truncate text-xs text-muted-foreground">
           {lrm.watchdog === undefined ? '' : lrm.watchdog ? '看门狗已激活' : '看门狗待命'}
           {lrm.timestamp ? ` · ${formatRelativeTime(lrm.timestamp)}` : ''}
+          {lrm.maintenanceQueued ? ' · 维护请求等待 CRM 处理' : lrm.maintenanceRequested && lrm.kind !== 'maintenance' ? ' · 已请求维护' : ''}
         </div>
       </div>
       <Chip tone={lrm.tone} testId="ha-lrm-state">
         {lrm.label}
       </Chip>
+      {onMaintenance && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onMaintenance}
+          aria-label={`${lrm.node} 的维护模式`}
+          title="维护模式"
+          className="-my-1 -mr-1 shrink-0 text-muted-foreground"
+        >
+          {lrm.maintenanceQueued ? <Loader2 className="animate-spin" /> : <Wrench />}
+        </Button>
+      )}
     </li>
   )
 }

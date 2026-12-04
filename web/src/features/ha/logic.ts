@@ -63,8 +63,15 @@ export interface LrmState extends Labelled {
   timestamp?: number
   /** CRM view of the node (online, maintenance, fence, unknown, gone). */
   crmNode?: string
-  /** Maintenance requested (ha-manager crm-command node-maintenance enable). */
+  /** In maintenance: requested (ha-manager crm-command node-maintenance enable) or reported by the CRM/LRM. */
   maintenance: boolean
+  /**
+   * pve-ha-manager 5.2.7+: maintenance was requested for the node (what the
+   * disable action undoes); undefined on older versions.
+   */
+  maintenanceRequested?: boolean
+  /** pve-ha-manager 5.2.7+: a maintenance request is still queued for the CRM. */
+  maintenanceQueued?: boolean
   /** Raw status text (for unknown states). */
   raw: string
 }
@@ -125,7 +132,10 @@ export function parseHaStatus(entries: readonly HaStatusEntry[], manager?: HaMan
       const parts = statusParts(e.status)
       let kind = lrmKind(parts[0])
       const crmNode = nodeStatus[node]
-      const maintenance = !!nodeRequest[node]?.maintenance || crmNode === 'maintenance' || lrmStatus[node]?.mode === 'maintenance'
+      const requested = e['maintenance-requested'] === undefined ? undefined : !!Number(e['maintenance-requested'])
+      const queued = e['maintenance-request-queued'] === undefined ? undefined : !!Number(e['maintenance-request-queued'])
+      const maintenance =
+        !!requested || !!nodeRequest[node]?.maintenance || crmNode === 'maintenance' || lrmStatus[node]?.mode === 'maintenance'
       if (maintenance && kind !== 'dead') kind = 'maintenance'
       const wd = parts.find((p) => p.startsWith('watchdog'))
       const base = LRM_LABEL[kind]
@@ -138,6 +148,8 @@ export function parseHaStatus(entries: readonly HaStatusEntry[], manager?: HaMan
         timestamp: e.timestamp,
         crmNode,
         maintenance,
+        maintenanceRequested: requested,
+        maintenanceQueued: queued,
         raw: e.status ?? '',
       }
     })
@@ -492,4 +504,48 @@ export function describeCrs(crs: string | undefined): string {
   if (f.rebalanceOnStart) parts.push('启动时均衡')
   if (canAutoRebalance(f.mode) && f.autoRebalance) parts.push('自动均衡')
   return parts.join(' · ')
+}
+
+// ------------------------------------------------------- node maintenance
+
+export interface MaintenanceChoice {
+  /** Why enabling is not offered (null = allowed). */
+  enable: string | null
+  /** Why disabling is not offered (null = allowed). */
+  disable: string | null
+}
+
+/**
+ * Which maintenance request makes sense, like the official HA status menu:
+ * nothing while a request is pending; enable unless already requested or HA
+ * disarming was requested (the CRM ignores it then); disable only once
+ * requested. `requested` falls back to the manager status on older HA stacks.
+ */
+export function maintenanceChoice(lrm: LrmState | undefined, armed: ArmedKind, pending: boolean): MaintenanceChoice {
+  if (!lrm) {
+    const reason = '这个节点还没有被 HA 跟踪'
+    return { enable: reason, disable: reason }
+  }
+  if (pending || lrm.maintenanceQueued) {
+    const reason = '上一个维护请求还在等 CRM 处理'
+    return { enable: reason, disable: reason }
+  }
+  const requested = lrm.maintenanceRequested ?? lrm.maintenance
+  return {
+    enable: requested ? '已经请求了维护模式' : armed === 'disarming' || armed === 'disarmed' ? 'HA 已解除，CRM 不会处理进入维护的请求' : null,
+    disable: requested ? null : '没有请求维护模式',
+  }
+}
+
+/**
+ * The CLI-style rejections of PUT /nodes/{node}/maintenance in Chinese, with
+ * the original text kept for anything else.
+ */
+export function maintenanceError(message: string): string {
+  const m = message.trim()
+  if (/not tracked by HA yet/i.test(m)) return `节点还没有被 HA 跟踪（集群里有 HA 资源后才会跟踪各节点），无需维护模式。（${m}）`
+  if (/HA stack is disarmed/i.test(m)) return `HA 已解除，不能进入维护模式；先启用 HA。（${m}）`
+  if (/node is not online/i.test(m)) return `节点不在线，不能进入维护模式。（${m}）`
+  if (/already in maintenance/i.test(m)) return `节点已经处于维护模式。（${m}）`
+  return m
 }
