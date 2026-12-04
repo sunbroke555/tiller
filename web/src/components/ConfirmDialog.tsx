@@ -21,6 +21,7 @@ export interface ConfirmDialogProps {
   onOpenChange: (open: boolean) => void
   title: ReactNode
   description?: ReactNode
+  confirmDisabled?: boolean
   confirmLabel?: string
   cancelLabel?: string
   /** Red confirm button for stop/delete/reboot. */
@@ -43,6 +44,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
+  confirmDisabled = false,
   confirmLabel = '确认',
   cancelLabel = '取消',
   destructive,
@@ -63,7 +65,7 @@ export function ConfirmDialog({
   }, [open])
 
   const matches = !typeToConfirm || typed.trim() === typeToConfirm
-  const canConfirm = matches && !busy
+  const canConfirm = matches && !busy && !confirmDisabled
 
   async function confirm() {
     if (!canConfirm) return

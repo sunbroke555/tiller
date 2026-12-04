@@ -9,7 +9,8 @@ import { CircleSlash, CornerDownRight, Ellipsis, FolderOpen, HardDrive, Pencil, 
 
 import { p, put } from '@/api/client'
 import { usePermissions } from '@/api/permissions'
-import { usePveFeature } from '@/api/pve-features'
+import { useAptVersions } from '@/api/node-summary'
+import { packageFeatureSupport, usePveFeature } from '@/api/pve-features'
 import { useClusterResources } from '@/api/queries'
 import { deleteStorage, isStorageType, useStorageDefs, useStoragePlugins, type StorageDef, type StoragePluginMetadata } from '@/api/storage-config'
 import { isStorage } from '@/api/types'
@@ -61,7 +62,8 @@ export default function StorageConfigPage() {
   const pluginMeta = useMemo(() => new Map((plugins.data ?? []).map((m) => [m.type, m])), [plugins.data])
   const nvmeofSupport = usePveFeature('nvmeof')
   const hiddenTypes = useMemo(() => new Set(nvmeofSupport === 'unsupported' ? ['nvmeof'] : []), [nvmeofSupport])
-  const removeDigest = usePveFeature('storageRemoveDigest') === 'supported'
+  const versions = useAptVersions('localhost', { retry: false })
+  const removeDigest = packageFeatureSupport('storageRemoveDigest', versions.data) === 'supported'
   const typeLabel = (t: string) => (pluginMeta.has(t) ? pluginLabel(pluginMeta.get(t), t) : storageTypeLabel(t))
   const editable = (t: string) => isStorageType(t) || pluginMeta.has(t)
   const [dialog, setDialog] = useState<Dialog>(null)
@@ -231,6 +233,7 @@ export default function StorageConfigPage() {
           title={`删除存储 ${last.def.storage}？`}
           description="只删除存储配置，存储上的数据不会被删除。引用这个存储的磁盘、备份任务和模板将无法访问它。"
           confirmLabel="删除"
+          confirmDisabled={versions.isLoading}
           typeToConfirm={last.def.storage}
           onConfirm={() =>
             // The list's digest: refuses the removal if storage.cfg changed meanwhile (newer PVE only).
