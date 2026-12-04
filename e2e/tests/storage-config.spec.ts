@@ -261,3 +261,27 @@ test.describe('存储配置', () => {
     await expect(add).toBeHidden()
   })
 })
+
+test('PVE 9.3 delete refuses a storage changed after confirmation opened', { tag: '@lab' }, async ({ page, pve, cleanup }) => {
+  const packages = await pve.get<{ Package: string; OldVersion?: string }[]>(`/nodes/${pve.node}/apt/versions`)
+  const installed = packages.find(p => p.Package === 'libpve-storage-perl')?.OldVersion
+  test.skip(!installed || installed.localeCompare('9.1.22', 'en', { numeric: true }) < 0, 'Requires storage removal digest')
+  const id = PREFIX + 'digest'
+  await pve.post('/storage', { storage: id, type: 'dir', path: '/var/lib/vz', disable: 1, content: 'vm-vol,vm-state,ct-vol' })
+  cleanup.add(() => pve.del('/storage/' + id))
+  const initial = await pve.get<{ digest: string }>('/storage/' + id)
+  await page.goto('/datacenter/storage')
+  const row = page.locator(`li[data-storage="${id}"]`)
+  for (const label of ['VM 磁盘', 'VM 状态', 'CT 卷']) await expect(row).toContainText(label)
+  await row.getByRole('button', { name: id + ' 的操作' }).click()
+  await page.getByRole('menuitem', { name: '删除' }).click()
+  await pve.put('/storage/' + id, { content: 'backup' })
+  const confirm = page.getByRole('alertdialog')
+  await confirm.getByRole('textbox').fill(id)
+  const response = page.waitForResponse(r => r.request().method() === 'DELETE' && new URL(r.url()).pathname.endsWith('/storage/' + id))
+  await confirm.getByRole('button', { name: '删除' }).click()
+  const rejected = await response
+  expect(new URL(rejected.url()).searchParams.get('digest')).toBe(initial.digest)
+  expect(rejected.ok()).toBe(false)
+  expect(await pve.get('/storage/' + id)).toMatchObject({ content: 'backup' })
+})

@@ -380,3 +380,15 @@ test.describe('phone action dock', { tag: '@mobile' }, () => {
     await expect(bar).toBeHidden()
   })
 })
+
+test('PVE 9.3 guest identity matches the summary and exact UID search', async ({ page, pve }) => {
+  const guests = await pve.get<{ vmid: number; uid?: string; name: string; node: string }[]>('/cluster/resources', { type: 'vm' })
+  const vm = guests.find(g => g.vmid === 100)
+  test.skip(!vm?.uid, 'Lab guest 100 has no registered UID')
+  await page.goto(`/guest/${vm!.node}/qemu/100`)
+  await page.getByRole('button', { name: `客户机标识（${vm!.uid}）` }).click()
+  await expect(page.getByRole('dialog')).toContainText(vm!.uid!)
+  await page.keyboard.press('Escape')
+  await (await openPalette(page)).fill(vm!.uid!)
+  await expect(page.getByRole('option').filter({ hasText: vm!.name })).toBeVisible()
+})

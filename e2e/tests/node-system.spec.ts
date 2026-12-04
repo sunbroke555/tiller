@@ -53,18 +53,20 @@ test.describe('node system settings', { tag: '@lab' }, () => {
     await dns.getByRole('button', { name: '保存' }).click()
     await expect(dns.getByText('不是有效的 IPv4 / IPv6 地址')).toBeVisible()
 
-    // One search domain only (PVE reads back the first word).
+    const { version } = await pve.get<{ version: string }>(`/nodes/${WRITE_NODE}/version`)
+    const multi = version.localeCompare('9.2.35', 'en', { numeric: true }) >= 0
+    const search = multi ? 'e2e-node-system.invalid example.invalid' : 'e2e-node-system.invalid'
     await dns.getByLabel('DNS 服务器 3').fill('')
-    await dns.getByLabel('搜索域').fill('lan example.com')
-    await dns.getByRole('button', { name: '保存' }).click()
-    await expect(dns.getByText('只能填一个域名')).toBeVisible()
-
-    // Another search domain and an extra (documentation range) server in slot 3: moved up to dns2.
-    await dns.getByLabel('搜索域').fill('e2e-node-system.invalid')
+    if (!multi) {
+      await dns.getByLabel('搜索域').fill('lan example.com')
+      await dns.getByRole('button', { name: '保存' }).click()
+      await expect(dns.getByText('只能填一个域名')).toBeVisible()
+    }
+    await dns.getByLabel('搜索域').fill(search)
     await dns.getByLabel('DNS 服务器 3').fill('192.0.2.53')
     await dns.getByRole('button', { name: '保存' }).click()
     await expect(dns).toBeHidden()
-    expect(await pve.get<Dns>(path)).toMatchObject({ search: 'e2e-node-system.invalid', dns1: '192.168.0.2', dns2: '192.0.2.53' })
+    expect(await pve.get<Dns>(path)).toMatchObject({ search, dns1: '192.168.0.2', dns2: '192.0.2.53' })
     await expect(row(page, 'DNS 服务器 2')).toContainText('192.0.2.53')
 
     // Clearing it removes the server again.

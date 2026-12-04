@@ -354,3 +354,11 @@ test.describe('cluster on phones', { tag: '@mobile' }, () => {
     expect(qr!.width).toBeGreaterThan(250)
   })
 })
+
+test('PVE 9.3 cluster overview displays the live cluster ID', async ({ page, pve }) => {
+  const status = await pve.get<{ type: string; 'cluster-id'?: string }[]>('/cluster/status')
+  const id = status.find(s => s.type === 'cluster')?.['cluster-id']
+  test.skip(!id, 'Requires a cluster with a registered ID')
+  await page.goto('/datacenter/cluster')
+  await expect(page.getByText(id!, { exact: true })).toBeVisible()
+})
