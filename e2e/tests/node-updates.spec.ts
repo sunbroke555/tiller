@@ -323,3 +323,18 @@ test.describe('node updates on a phone', { tag: '@mobile' }, () => {
     expect(posts).toHaveLength(1)
   })
 })
+
+test('PVE 9.3 APT history opens a real transaction', async ({ page, pve }) => {
+  const { version } = await pve.get<{ version: string }>('/version')
+  test.skip(version.localeCompare('9.2.31', 'en', { numeric: true }) < 0, 'Requires APT history')
+  const history = await pve.get<unknown[]>(`/nodes/${pve.node}/apt/history`)
+  await page.goto(`/node/${pve.node}/updates?view=history`)
+  if (!history.length) {
+    await expect(page.getByText('没有 APT 历史', { exact: true })).toBeVisible()
+    return
+  }
+  const rows = page.getByRole('list', { name: 'APT 事务' }).getByRole('button')
+  await expect(rows).toHaveCount(history.length)
+  await rows.first().click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+})

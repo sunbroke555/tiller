@@ -345,3 +345,12 @@ test.describe('node pages on phones', { tag: '@mobile' }, () => {
     await expect(notes).toBeHidden()
   })
 })
+
+test('PVE 9.3 access log statistics show request and error counts', async ({ page, pve }) => {
+  const { version } = await pve.get<{ version: string }>('/version')
+  test.skip(version.localeCompare('9.2.31', 'en', { numeric: true }) < 0, 'Requires access log statistics')
+  await page.goto(`/node/${pve.node}/syslog?view=access`)
+  await expect(page.getByTestId('access-log')).toBeVisible()
+  await page.getByRole('button', { name: '统计', exact: true }).click()
+  await expect(page.getByTestId('access-log-totals')).toContainText(/\d+ 次请求 · \d+ 次客户端错误 · \d+ 次服务端错误/)
+})
