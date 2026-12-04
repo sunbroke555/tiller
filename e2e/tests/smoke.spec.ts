@@ -1,4 +1,6 @@
-import { expect, test, testConnection } from '../fixtures'
+import type { Page } from '@playwright/test'
+
+import { expect, openPalette, test, testConnection } from '../fixtures'
 
 // Smoke subset (`make e2e-smoke`, a couple of minutes): login, overview, guest
 // summary, console, storage list and tasks, in both layouts. Read-only against
@@ -6,18 +8,32 @@ import { expect, test, testConnection } from '../fixtures'
 
 const RUNNING_VM = 101
 
+async function signIn(page: Page) {
+  const { username, password } = testConnection()
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: '登录 Tiller', exact: true })).toBeVisible()
+  await page.getByLabel('用户名').fill(username)
+  await page.getByLabel('密码', { exact: true }).fill(password)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('概览', { timeout: 20_000 })
+}
+
 test.describe('smoke', { tag: '@smoke' }, () => {
   test.describe('login', () => {
     test.use({ storageState: { cookies: [], origins: [] } })
 
     test('logs in through the login page', async ({ page }) => {
-      const { username, password } = testConnection()
-      await page.goto('/')
+      await signIn(page)
+    })
+
+    // Logging out revokes the server session for every copy of its cookie.
+    // Use a fresh login so the worker's saved session remains usable.
+    test('command palette logout revokes the server session @desktop', async ({ page, context }) => {
+      await signIn(page)
+      await openPalette(page)
+      await page.getByRole('option', { name: '退出登录', exact: true }).click()
       await expect(page.getByRole('heading', { name: '登录 Tiller', exact: true })).toBeVisible()
-      await page.getByLabel('用户名').fill(username)
-      await page.getByLabel('密码', { exact: true }).fill(password)
-      await page.getByRole('button', { name: '登录', exact: true }).click()
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText('概览', { timeout: 20_000 })
+      expect((await context.request.get('/api2/tiller/instances')).status()).toBe(401)
     })
   })
 
@@ -71,12 +87,5 @@ test.describe('smoke', { tag: '@smoke' }, () => {
     await expect(log).toBeHidden()
   })
 
-  test('command palette logout revokes the server session @desktop', async ({ page, context }) => {
-    await page.goto('/')
-    await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
-    await page.keyboard.press('Control+k')
-    await page.getByRole('option', { name: '退出登录', exact: true }).click()
-    await expect(page.getByRole('heading', { name: '登录 Tiller', exact: true })).toBeVisible()
-    expect((await context.request.get('/api2/tiller/instances')).status()).toBe(401)
-  })
+
 })
